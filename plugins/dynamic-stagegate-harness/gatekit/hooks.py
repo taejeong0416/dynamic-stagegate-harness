@@ -315,8 +315,11 @@ def read_transcript(path, launch, bg_exec=None):
     prompts = [i for i, d in enumerate(rows) if is_prompt(d)]
     start = prompts[-1] if prompts else 0
     own, edited, cli_calls, own_turn, edited_turn = set(), set(), set(), set(), set()
+    agents = set()  # 띄우거나 다시 깨운 뒤 끝났다는 알림이 아직 없는 백그라운드 서브에이전트
     for i, d in enumerate(rows):
         c = d["message"]["content"]
+        if d["type"] == "user":
+            agents -= set(re.findall(r"<task-id>(\w+)</task-id>", text_of(d)))
         if isinstance(c, str):
             continue
         for x in c:
@@ -331,6 +334,11 @@ def read_transcript(path, launch, bg_exec=None):
                 cli_calls.add(x.get("id"))
             elif x.get("type") == "tool_result" and x.get("tool_use_id") in cli_calls:
                 found = set(re.findall(r"^([A-Z]+\d{3}) ", result_text(x), re.M))  # start가 출력한 새 번호
+            elif x.get("type") == "tool_result":
+                body = result_text(x)
+                if "Async agent launched" in body:
+                    agents |= set(re.findall(r"agentId: (\w+)", body))
+                agents |= set(re.findall(r'"resumedAgentId":\s*"(\w+)"', body))
             own |= found
             edited |= files
             if i >= start:
@@ -355,7 +363,7 @@ def read_transcript(path, launch, bg_exec=None):
     prompt = " ".join(text_of(rows[start]).split()) if rows else ""
     notified = "<task-notification>" in prompt
     return {"own": own, "edited": edited, "own_turn": own_turn, "edited_turn": edited_turn, "launched": launched,
-            "text": "\n".join(text), "prompt": prompt, "notified": notified}
+            "text": "\n".join(text), "prompt": prompt, "notified": notified, "agents": agents}
 
 
 def session_prompts(path):
@@ -404,7 +412,10 @@ def stop_problems(inp):
     lines = dirty(*(P["tracked"] or ["."]))  # 저장소 전체에 하나인 목록이라 지금 구조를 따른다
     code = [f"{st} {path}" for st, path in lines if path in edited and blocking(path)]
     docs = [f"{st} {path}" for st, path in lines if path in edited_turn and not blocking(path)]
-    if code:
+    if code and t["agents"]:  # 백그라운드 서브에이전트가 고치는 중일 수 있다
+        notes.append("커밋하지 않은 코드나 하네스 파일이 있는데 백그라운드 서브에이전트가 아직 돌고 있다. 끝났다는 알림이 오면 "
+                     "커밋됐는지 확인한다.\n" + "\n".join(code))
+    elif code:
         problems.append("이 세션이 고친 코드나 하네스 파일에 커밋하지 않은 변경이 있다. 단위가 끝났으면 커밋하고, 진행 중이면 "
                         "그 상태를 계획 파일에 적는다.\n" + "\n".join(code))
     if docs:

@@ -1579,6 +1579,31 @@ class GuardTest(Repo):
         blocked = stop({"content": "PreToolUse:Bash hook error: 실행 상태이고 gate run 기록이 없어", "is_error": True})
         self.assertNotIn("서버 작업을 띄웠는데", blocked)
 
+    def test_stop은_백그라운드_서브에이전트가_도는_동안_커밋하지_않은_코드를_막지_않는다(self):
+        self.write("src/a.py", "a = 5\n")
+        edit = {"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": str(self.root / "src" / "a.py")}}
+        spawn = {"type": "tool_use", "id": "a1", "name": "Agent", "input": {"prompt": "구현해", "run_in_background": True}}
+        rows = [{"type": "user", "message": {"content": "고쳐"}},
+                {"type": "assistant", "message": {"content": [edit]}},
+                {"type": "user", "message": {"content": "이어서 서브에이전트에 맡겨"}},
+                {"type": "assistant", "message": {"content": [spawn]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a1",
+                                                          "content": "Async agent launched successfully.\nagentId: abc123"}]}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "돌리는 중"}]}}]
+        done = {"type": "user", "message": {"content": "<task-notification>\n<task-id>abc123</task-id>\n"
+                                                       "<status>completed</status>\n</task-notification>"}}
+
+        def stop(rows):
+            log = self.root / "t.jsonl"
+            log.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n", encoding="utf-8")
+            return run([*PY, str(PLUGIN / "hooks" / "run.py"), "stop"], self.root,
+                       json.dumps({"transcript_path": str(log), "session_id": f"s{len(rows)}"}),
+                       ENV | {"CLAUDE_PROJECT_DIR": str(self.root)}).stdout
+        running = stop(rows)
+        self.assertNotIn("커밋하지 않은 변경이 있다", running)
+        self.assertIn("서브에이전트가 아직 돌고 있다", running)
+        self.assertIn("커밋하지 않은 변경이 있다", stop([*rows, done, rows[-1]]))
+
     def test_hook을_끄는_명령은_막고_메시지_속_단어는_막지_않는다(self):
         for cmd in ("git commit --no-verify -m x", "git commit -n -m x", "git commit -m 'x' -n",
                     "git commit -nm 'x'", "git config core.hooksPath /dev/null"):
