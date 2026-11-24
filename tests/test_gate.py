@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "dynamic-stagegate-harness"
@@ -1578,6 +1580,8 @@ class GuardTest(Repo):
         self.assertIn("서버 작업을 띄웠는데", stop({"content": "started"}))
         blocked = stop({"content": "PreToolUse:Bash hook error: 실행 상태이고 gate run 기록이 없어", "is_error": True})
         self.assertNotIn("서버 작업을 띄웠는데", blocked)
+        code_mode = stop({"content": "Permission denied for Bash: 실행 상태이고 gate run 기록이 없어", "is_error": True})
+        self.assertNotIn("서버 작업을 띄웠는데", code_mode)  # Code Mode 코드 안에서 막힌 호출
 
     def test_stop은_백그라운드_서브에이전트가_도는_동안_커밋하지_않은_코드를_막지_않는다(self):
         self.write("src/a.py", "a = 5\n")
@@ -1603,6 +1607,38 @@ class GuardTest(Repo):
         self.assertNotIn("커밋하지 않은 변경이 있다", running)
         self.assertIn("서브에이전트가 아직 돌고 있다", running)
         self.assertIn("커밋하지 않은 변경이 있다", stop([*rows, done, rows[-1]]))
+
+    def test_stop은_Code_Mode_코드_안에서_시작한_계획의_상태_파일도_본다(self):
+        cmd = "python -X utf8 .gate/gate.py start --kind chore --title t"
+        r = self.gate("start", "--kind", "chore", "--title", "t")
+        self.assertRegex(r.stdout, r"(?m)^P001 ")
+        # Code Mode 코드 안의 호출은 대화 기록에 도구 호출로 남지만 결과 본문은 비어 있다
+        at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+        repl = {"type": "tool_use", "id": "r1", "name": "REPL", "input": {"code": "await $`" + cmd + "`"}}
+        inner = {"type": "tool_use", "id": "repl_1", "name": "Bash", "input": {"command": cmd}}
+        rows = [{"type": "user", "timestamp": at, "message": {"content": "계획을 시작해"}},
+                {"type": "assistant", "message": {"content": [repl]}},
+                {"type": "assistant", "message": {"content": [inner]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "repl_1", "content": ""}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "r1", "content": "ok"}]}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "시작했다"}]}}]
+        log = self.root / "t.jsonl"
+        log.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n", encoding="utf-8")
+
+        def hook(event, sid, **inp):
+            r = run([*PY, str(PLUGIN / "hooks" / "run.py"), event], self.root,
+                    json.dumps({"session_id": sid, "transcript_path": str(log), **inp}),
+                    ENV | {"CLAUDE_PROJECT_DIR": str(self.root)})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+        sid = f"t{uuid.uuid4().hex}"
+        for name in (f"gatekit_tools_{sid}.jsonl", f"gatekit_stop_{sid}.json"):
+            self.addCleanup((Path(tempfile.gettempdir()) / name).unlink, missing_ok=True)
+        self.assertNotIn(".gate/state.json", hook("stop", sid))  # 새 번호는 출력에만 있다
+        self.assertEqual(hook("record", sid, tool_name="Bash", tool_input={"command": cmd},
+                              tool_response={"stdout": r.stdout}), "")
+        self.assertNotIn(".gate/state.json", hook("stop", f"x{sid}"))  # 다른 세션의 기록은 세지 않는다
+        self.assertIn(".gate/state.json", hook("stop", sid))
 
     def test_hook을_끄는_명령은_막고_메시지_속_단어는_막지_않는다(self):
         for cmd in ("git commit --no-verify -m x", "git commit -n -m x", "git commit -m 'x' -n",

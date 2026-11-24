@@ -23,6 +23,14 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {"type": "command", "command": "python", "args": ["-X", "utf8", "${CLAUDE_PLUGIN_ROOT}/hooks/run.py", "record"], "timeout": 30}
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

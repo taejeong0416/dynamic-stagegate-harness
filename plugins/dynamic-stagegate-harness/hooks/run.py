@@ -13,6 +13,8 @@ if not (root / ".gate" / "config.toml").is_file() or not (root / ".gate" / "gate
     sys.exit(0)
 sys.dont_write_bytecode = True  # 프로젝트의 엔진 폴더에 __pycache__를 남기지 않는다
 sys.path.insert(0, str(root / ".gate"))
-from gatekit.hooks import main  # noqa: E402
+from gatekit import hooks  # noqa: E402
 
-main(sys.argv[1], root)
+if sys.argv[1] == "record" and not hasattr(hooks, "record"):  # setup update 전의 엔진은 record를 주입 hook으로 읽는다
+    sys.exit(0)
+hooks.main(sys.argv[1], root)

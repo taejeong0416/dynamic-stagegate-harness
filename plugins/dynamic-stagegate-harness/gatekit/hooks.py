@@ -4,6 +4,8 @@ guard(PreToolUse): 상태에 맞지 않는 행동을 막는다. 내부 예외가
 stop(Stop): 이 세션이 고친 코드, 하네스, 상태 파일의 미커밋 변경과, 이번 턴에 다룬 계획이 멈추면 안 되는 상태에 있을 때
   막는다. 서버 작업을 띄운 턴은 답에 남은 시간과 끝나는 시각을 요구하고, PreToolUse hook이 막은 명령은 띄운 것으로 세지 않는다. 이번 턴에 고친 문서의 미커밋 변경은 알리기만 한다. 일반 질문이나 부가 작업 턴, 다른 세션의 작업으로는
   막지 않는다. 5번 연속 막으면 통과시킨다.
+record(PostToolUse): 돌아간 편집과 셸 명령을 세션 기록에 남긴다. Code Mode 코드 안의 호출은 대화 기록에 결과 본문이 비어
+  남아서, stop이 start가 출력한 새 계획 번호를 이 기록에서 읽는다. 기록하다 오류가 나도 아무것도 막지 않는다.
 session(SessionStart): 진행 중인 계획과 할 일 전체, status_file 절의 항목 머리를 6,000자 안으로 넣는다.
   prompt(UserPromptSubmit): 계획마다 한 줄만 넣는다.
   주입 hook은 예외가 나도 통과한다.
@@ -13,6 +15,7 @@ import json
 import re
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -285,6 +288,52 @@ def recoverable(inp, root):
     return True
 
 
+# record
+
+def tools_log(session):
+    return Path(tempfile.gettempdir()) / f"gatekit_tools_{session}.jsonl"
+
+
+def record(inp):
+    if inp.get("agent_id"):  # 서브에이전트의 호출은 대화 기록에서처럼 세지 않는다
+        return
+    tool, ti = inp.get("tool_name", ""), inp.get("tool_input") or {}
+    ev = {"ts": time.time(), "tool": tool}
+    if tool in EDIT_TOOLS:
+        ev["path"] = ti.get("file_path") or ti.get("notebook_path")
+    elif tool in ("Bash", "PowerShell"):
+        ev["command"], ev["bg"] = ti.get("command", ""), bool(ti.get("run_in_background"))
+        if ".gate/gate.py" in ev["command"].replace("\\", "/"):  # start가 출력한 새 번호
+            res = inp.get("tool_response")
+            out = res.get("stdout", "") if isinstance(res, dict) else str(res or "")
+            ev["ids"] = re.findall(r"^([A-Z]+\d{3}) ", out, re.M)
+    else:
+        return
+    with open(tools_log(inp.get("session_id", "x")), "a", encoding="utf-8") as f:
+        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+
+
+def tool_events(session):
+    f = tools_log(session) if session else None
+    if not f or not f.exists():
+        return []
+    out = []
+    for line in f.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:  # 병렬 호출이 동시에 써서 깨진 줄
+            pass
+    return out
+
+
+def stamp(d):
+    """대화 기록 행의 시각(epoch 초). 없으면 None"""
+    try:
+        return datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, AttributeError, ValueError):
+        return None
+
+
 # stop
 
 def result_text(x):
@@ -293,8 +342,9 @@ def result_text(x):
     return body if isinstance(body, str) else " ".join(y.get("text", "") for y in body or [] if isinstance(y, dict))
 
 
-def read_transcript(path, launch, bg_exec=None):
-    """bg_exec(cmd)가 참인 run_in_background 명령도 서버 실행으로 센다(그 자리에서 돌리는 ssh)"""
+def read_transcript(path, launch, bg_exec=None, session=None):
+    """bg_exec(cmd)가 참인 run_in_background 명령도 서버 실행으로 센다(그 자리에서 돌리는 ssh).
+    session을 주면 record가 남긴 세션 기록의 편집, gate 명령, 서버 실행도 더한다"""
     from .core import ROOT
     rows = []
     with open(path, encoding="utf-8") as f:
@@ -345,10 +395,12 @@ def read_transcript(path, launch, bg_exec=None):
                 own_turn |= found
                 edited_turn |= files
     launched, text = False, []
-    # PreToolUse hook이 실행 전에 막은 명령은 띄운 것으로 세지 않는다
+    # PreToolUse hook이 실행 전에 막은 명령은 띄운 것으로 세지 않는다. Code Mode 코드 안에서 막힌 호출은
+    # 'Permission denied for Bash: 이유'로 남는다
     blocked = {x.get("tool_use_id") for d in rows[start:] if d["type"] == "user" and not isinstance(d["message"]["content"], str)
                for x in d["message"]["content"]
-               if x.get("type") == "tool_result" and x.get("is_error") and "hook error" in result_text(x)}
+               if x.get("type") == "tool_result" and x.get("is_error")
+               and re.search(r"hook error|^Permission denied for ", result_text(x))}
     for d in rows[start:]:
         c = d["message"]["content"]
         if d["type"] != "assistant" or isinstance(c, str):
@@ -360,6 +412,24 @@ def read_transcript(path, launch, bg_exec=None):
                     launched = True
             elif x.get("type") == "text":
                 text.append(x["text"])
+    # record의 세션 기록. Code Mode 코드 안에서 돌린 start의 새 번호는 대화 기록의 결과 본문이 비어 여기에만 있다.
+    # PostToolUse는 돌아간 호출에만 걸려 hook이 막은 명령은 기록에 없다
+    turn_at = stamp(rows[start]) if rows else None
+    for ev in tool_events(session):
+        found, files = set(), set()
+        r = rel(ev.get("path"), ROOT)
+        if r:
+            files.add(r)
+        cmd = ev.get("command", "").replace("\\", "/")
+        if ".gate/gate.py" in cmd:
+            found = set(re.findall(r"\b[A-Z]+\d{3}\b", cmd)) | set(ev.get("ids", []))
+        own |= found
+        edited |= files
+        if turn_at is not None and ev.get("ts", 0) >= turn_at:
+            own_turn |= found
+            edited_turn |= files
+            if cmd and (launch.search(cmd) or (bg_exec and ev.get("bg") and bg_exec(cmd))):
+                launched = True
     prompt = " ".join(text_of(rows[start]).split()) if rows else ""
     notified = "<task-notification>" in prompt
     return {"own": own, "edited": edited, "own_turn": own_turn, "edited_turn": edited_turn, "launched": launched,
@@ -398,7 +468,7 @@ def stop_problems(inp):
                        sections, state_def, LAUNCH)
     from .checks import results
     flow = load()
-    t = read_transcript(inp["transcript_path"], LAUNCH, lambda c: remote_exec_paths(c, flow))
+    t = read_transcript(inp["transcript_path"], LAUNCH, lambda c: remote_exec_paths(c, flow), inp.get("session_id"))
     state_rel = STATE.relative_to(ROOT).as_posix()
     edited, edited_turn = set(t["edited"]), set(t["edited_turn"])
     if t["own_turn"]:  # 이번 턴의 gate 명령이 쓴 상태 파일
@@ -553,6 +623,11 @@ def main(event, root):
                      "(하네스 편집과 읽기, git checkout, restore는 허용된다).")
     elif event == "stop":
         stop(inp)
+    elif event == "record":
+        try:
+            record(inp)
+        except Exception:  # 기록은 막는 hook이 아니다
+            pass
     else:
         try:
             context(event)
