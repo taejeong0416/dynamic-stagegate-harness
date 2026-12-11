@@ -380,6 +380,13 @@ def run_checks(ctx):
         if fn is None:
             raise SystemExit(f"config.toml: 검사 '{spec['check']}'가 없다(있는 것: {', '.join(CHECKS)})")
         got = fn(ctx, spec)
+        if spec.get("observe"):  # 관찰: 막았을 것만 기록하고 넘어간다. 성적이 쌓이면 막는 검사로 올린다
+            from .core import log_event
+            for m in got:
+                ctx.setdefault("notes", []).append(f"관찰({spec['check']}, 막지 않음): {m}")
+                log_event("observe", m.splitlines()[0], plan=ctx["pid"], state=ctx["state"], part=spec.get("part", ""),
+                          check=spec["check"])
+            continue
         ctx.setdefault("blame", {}).update({m: spec.get("part", "") for m in got})  # 막은 검사의 부품
         miss += got
     if not miss and st.get("review") and applies(st.get("review_when", {}), ctx["p"]["kind"]):

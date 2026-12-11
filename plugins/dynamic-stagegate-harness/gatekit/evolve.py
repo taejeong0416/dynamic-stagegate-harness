@@ -455,7 +455,7 @@ def diagnose(flow):
     lines += ["", "## 막힌 기록(마지막 adopt 뒤)", ""]
     counts, misses = {}, {}
     for e in ev:
-        if e["kind"] in ("pass", "guard_pass", "note"):  # 막지 않은 기록
+        if e["kind"] in ("pass", "guard_pass", "note", "observe"):  # 막지 않은 기록. 관찰은 부품 성적에 따로 낸다
             continue
         if e["kind"] == "next":
             m = misses.setdefault((e.get("plan_kind", ""), e.get("state", ""), e["reason"][:70]), [0, set()])
@@ -652,8 +652,9 @@ def replay_checks(flow, new):
                         skipped += cfg is new  # 그때 계획 틀에 없던 절은 견줄 수 없다
                         continue
                     ctx = {"pid": pid, "p": p, "text": text, "s": s, "flow": flow, "state": st, "cfg": cfg}
+                    tag = "관찰 " if spec.get("observe") else ""
                     try:
-                        found += [f"{st}: {m}" for m in CHECKS[spec["check"]](ctx, spec)]
+                        found += [f"{tag}{st}: {m}" for m in CHECKS[spec["check"]](ctx, spec)]
                     except Exception as e:
                         found.append(f"{st}: {spec['check']}를 재생하지 못했다({e!r})")
             return found
@@ -682,8 +683,11 @@ def weakened(old, new):
                 continue
             o, n, where = old["states"].get(s, {}), new["states"].get(s, {}), f"{kname}/{s}"
             kept = [_bare(c) for c in n.get("checks", []) if applies(c, kname)]
-            out += [f"{where}: 검사 {_spec_text(c)}가 빠지거나 바뀐다" for c in o.get("checks", [])
-                    if applies(c, kname) and _bare(c) not in kept]
+            for c in o.get("checks", []):  # 관찰 검사는 막지 않아 빠지거나 막는 검사로 올라가도 풀리는 것이 없다
+                if not applies(c, kname) or c.get("observe") or _bare(c) in kept:
+                    continue
+                low = "관찰로 내려간다(막지 않는다)" if _bare(c) | {"observe": True} in kept else "빠지거나 바뀐다"
+                out.append(f"{where}: 검사 {_spec_text(c)}가 {low}")
             if o.get("review") and not n.get("review"):
                 out.append(f"{where}: 검토가 빠진다")
             elif o.get("review") != n.get("review") and o.get("review"):

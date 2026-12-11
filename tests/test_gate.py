@@ -708,7 +708,7 @@ class RecordTest(Repo):
         self.assertIn("| I001 | env | P001 | VERIFY | result | 서버 파이썬 버전이 달랐다 |", diag)
         self.assertIn("- 생성: 결함 분류 env(실행 환경)가 계획 P001, P002에서 나왔는데 이 분류를 잡는 부품이 없다(사고 I001, I002)", diag)
         self.assertIn("- 강화: diff-review(잡으려는 분류 logic)를 쓰는데 그 분류의 결함이 1번 나왔다(사고 I003)", diag)
-        self.assertIn("| diff-review | 0 | 0 | 0 | 0 | I003 |", diag)
+        self.assertIn("| diff-review | 0 | 0 | 0 | 0 | 0 | I003 |", diag)
 
     def test_incident의_quote는_이번_턴_사용자_입력에_있어야_한다(self):
         log = self.root / "t.jsonl"
@@ -720,7 +720,7 @@ class RecordTest(Repo):
         self.assertEqual(ask("누수가 있었어").strip(), "")
         self.assertIn("이번 턴 사용자 입력에 없다", ask("전부 틀렸어"))
 
-    def test_막힌_뒤_구조가_그대로인_채_통과하면_진짜_막힘이고_부품별로_모인다(self):
+    def test_막힌_뒤_구조가_그대로인_채_통과하면_고쳐서_통과고_부품별로_모인다(self):
         self.gate("start", "--kind", "chore", "--title", "c", "--with", "quick")
         self.assertEqual(self.gate("next", "P001").returncode, 1)
         ev = self.events()
@@ -731,8 +731,8 @@ class RecordTest(Repo):
         self.assertIsNotNone(self.guard("Write", file_path=str(self.root / "src" / "a.py")))
         self.assertIsNone(self.guard("Write", file_path=str(self.root / "docs" / "a.md")))
         diag = self.gate("diagnose").stdout
-        self.assertIn("| feature | 3 | 3 | 0 | 0 | 0 |", diag)
-        self.assertIn("| 엔진 | 1 | 0 | 0 | 1 | 0 |", diag)
+        self.assertIn("| feature | 3 | 3 | 0 | 0 | 0 | 0 |", diag)
+        self.assertIn("| 엔진 | 1 | 0 | 0 | 1 | 0 | 0 |", diag)
         # 막혔던 편집이 구조가 바뀐 뒤에 통과하면 오탐이다
         self.gate("start", "--kind", "chore", "--title", "d")
         self.edit("plans/P002.md", ("| 파일 | 바꿀 내용 |\n|---|---|", "| 파일 | 바꿀 내용 |\n|---|---|\n| src/a.py | x |"))
@@ -742,7 +742,32 @@ class RecordTest(Repo):
         self.edit("v1.toml", ("version = 2", "version = 1"))
         shutil.move(self.root / "v1.toml", self.root / ".gate" / "history" / "v1.toml")
         self.assertIsNone(self.guard("Write", file_path=str(self.root / "src" / "a.py")))
-        self.assertIn("| 엔진 | 1 | 0 | 1 | 0 | 0 |", self.gate("diagnose").stdout)
+        self.assertIn("| 엔진 | 1 | 0 | 1 | 0 | 0 | 0 |", self.gate("diagnose").stdout)
+
+    def test_관찰_검사는_막지_않고_기록하며_여러_계획에서_걸리면_올리기_초안을_낸다(self):
+        self.edit(".gate/config.toml", ('{check = "filled", section = "기록", items = ["바뀐 동작", "문서 영향", "남은 일"], part = "feature"}',
+                                        '{check = "filled", section = "기록", items = ["바뀐 동작", "문서 영향", "남은 일"], part = "feature", '
+                                        'observe = true}'))
+        for pid in ("P001", "P002"):
+            self.gate("start", "--kind", "chore", "--title", "c", "--with", "quick")
+            out = self.gate("next", pid).stdout
+            self.assertIn("관찰(filled, 막지 않음): '기록' 절의 '바뀐 동작'", out)
+            self.assertIn(f"{pid} c: 모든 상태를 지났다", out)
+        self.assertEqual({e["kind"] for e in self.events()} - {"pass"}, {"observe"})
+        diag = self.gate("diagnose").stdout
+        self.assertIn("| feature | 0 | 0 | 0 | 0 | 6 | 0 |", diag)
+        self.assertIn("- 관찰 올리기: feature의 관찰 검사 filled가 계획 P001, P002에서 막았을 것이다", diag)
+        self.assertNotIn("## 막힌 기록(마지막 adopt 뒤)\n\n- observe", diag)
+        self.write("probe.py", "import json, sys\nsys.path.insert(0, '.gate')\nfrom gatekit import evolve, parts\n"
+                   "old = parts.tomllib.loads(open('.gate/config.toml', encoding='utf-8').read())\n"
+                   "new = json.loads(json.dumps(old))\nc = new['states']['RECORD']['checks'][0]\nc.pop('observe')\n"
+                   "up = evolve.weakened(old, new)\nnew['states']['IMPLEMENT']['checks'][0]['observe'] = True\n"
+                   "print(json.dumps({'up': up, 'down': evolve.weakened(old, new)}, ensure_ascii=False))\n")
+        got = json.loads(run([*PY, "probe.py"], self.root).stdout)
+        self.assertEqual(got["up"], [])
+        self.assertTrue(got["down"])
+        for x in got["down"]:
+            self.assertIn("files_listed()가 관찰로 내려간다(막지 않는다)", x)
 
     def test_막힌_기록이_상한을_넘으면_성적으로_접는다(self):
         self.edit(".gate/config.toml", ('index = "plans/INDEX.md"', 'index = "plans/INDEX.md"\nevents_keep = 2'))
@@ -753,7 +778,7 @@ class RecordTest(Repo):
         out = self.gate("diagnose").stdout
         self.assertIn("막힌 기록 4줄을 .gate/scorecard.json으로 접었다", out)
         self.assertEqual(len(self.events()), 2)
-        self.assertIn("| feature | 6 | 0 | 0 | 6 | 0 |", out)
+        self.assertIn("| feature | 6 | 0 | 0 | 6 | 0 | 0 |", out)
 
     def test_부품의_checks_모듈과_막을_명령이_제안서로_들어간다(self):
         self.fake_reviewer()

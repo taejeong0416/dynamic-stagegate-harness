@@ -1,8 +1,9 @@
 """사고 기록과 부품 성적.
 
 막힌 기록마다 그 뒤에 같은 행동이 통과했는지를 보고 판정을 붙인다. 구조 버전과 엔진이 그대로인 채 통과했으면
-작업을 고쳐서 넘어간 것이라 진짜 막힘, 구조나 엔진이 바뀐 뒤에 통과했으면 하네스를 고쳐서 넘어간 것이라 오탐,
+작업을 고쳐서 넘어간 것이라 고쳐서 통과, 구조나 엔진이 바뀐 뒤에 통과했으면 하네스를 고쳐서 넘어간 것이라 오탐,
 다시 통과한 기록이 없으면 미판정이다. 성적은 부품마다 막은 횟수, 판정, 새어 나간 결함, 검토 비용을 모은다.
+관찰 검사(observe = true)는 막지 않고 막았을 기록만 남겨, 막는 검사로 올릴지 고르는 근거가 된다.
 """
 import json
 
@@ -14,7 +15,7 @@ DEFECTS = {"logic": "코드 논리", "data": "데이터 형태나 누수", "reso
            "plan": "계획이나 판정 기준"}
 CARD = GATE_DIR / "scorecard.json"
 ENGINE_PART = "엔진"
-KEYS = ("blocks", "true", "false", "open")
+KEYS = ("blocks", "true", "false", "open", "observed")
 REVIEW_ROW = {"calls": 0, "spent": 0.0, "defects": 0, "formats": 0}
 # 제안 기준. 근거 없이 정한 값이고 [project]에서 바꾼다
 RULES = {"gate_new_plans": 2, "gate_leaks": 1, "gate_relax_false": 3, "gate_relax_window": 10, "gate_promote_true": 3}
@@ -65,6 +66,11 @@ def tally(events, base=None):
         row = card.setdefault(e.get("part") or ENGINE_PART, dict.fromkeys(KEYS, 0))
         row["blocks"] += 1
         row[verdict] += 1
+    for e in events:
+        if e["kind"] == "observe":
+            card.setdefault(e.get("part") or ENGINE_PART, dict.fromkeys(KEYS, 0))["observed"] += 1
+    for row in card.values():
+        row.setdefault("observed", 0)  # 관찰 칸이 없던 성적 파일
     return card
 
 
@@ -86,6 +92,10 @@ def rotate():
             row = card.setdefault(e.get("part") or ENGINE_PART, dict.fromkeys(KEYS, 0))
             row["blocks"] += 1
             row[verdict] += 1
+    for e in events[:extra]:
+        if e["kind"] == "observe":
+            row = card.setdefault(e.get("part") or ENGINE_PART, dict.fromkeys(KEYS, 0))
+            row["observed"] = row.get("observed", 0) + 1
     CARD.write_text(json.dumps({"parts": card}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     f.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events[extra:]), encoding="utf-8", newline="\n")
     return extra
@@ -137,7 +147,9 @@ def drafts(flow):
     card = scorecard(flow)
     recent = sorted((p for p in all_plans(flow).values()), key=lambda p: p["entered"]["_start"]["ts"])
     since = recent[-rule("gate_relax_window")]["entered"]["_start"]["ts"] if len(recent) >= rule("gate_relax_window") else 0
-    window = tally([e for e in read_events() if e.get("ts", 0) >= since])
+    recent_ev = [e for e in read_events() if e.get("ts", 0) >= since]
+    window = tally(recent_ev)
+    out += observe_drafts(parts, recent_ev, full=len(recent) >= rule("gate_relax_window"))
     for p in parts:
         row = card[p["name"]]
         if p.get("covers") and len(row["leaks"]) >= rule("gate_leaks"):
@@ -145,11 +157,45 @@ def drafts(flow):
                        f"나왔다(사고 {', '.join(row['leaks'])}). 결함이 지나간 상태의 검사를 더한다")
         w = window.get(p["name"], {})
         if w.get("false", 0) >= rule("gate_relax_false") and not w.get("true"):
-            out.append(f"완화: {p['name']}가 최근 계획 {rule('gate_relax_window')}개 동안 오탐 {w['false']}번, 진짜 막힘 0번이다. "
+            out.append(f"완화: {p['name']}가 최근 계획 {rule('gate_relax_window')}개 동안 오탐 {w['false']}번, 고쳐서 통과 0번이다. "
                        "검사 조건을 좁히거나 뺀다")
         if p.get("origin") == "project" and row["true"] >= rule("gate_promote_true"):
-            out.append(f"올리기: project 부품 {p['name']}가 진짜 막힘 {row['true']}번을 냈다. 프로젝트 고유의 경로와 이름을 "
+            out.append(f"올리기: project 부품 {p['name']}가 고쳐서 통과 {row['true']}번을 냈다. 프로젝트 고유의 경로와 이름을 "
                        "설정으로 뺄 수 있으면 라이브러리로 올리자고 사용자에게 제안한다")
+    return out
+
+
+def observe_drafts(parts, events, full):
+    """관찰 검사를 막는 검사로 올리거나 빼는 초안, 한 번도 막지 않은 막는 검사를 내리는 초안. events는 최근 계획 창의 기록"""
+    out, seen, plans = [], {}, {}
+    for e in events:
+        if e["kind"] == "observe":
+            seen.setdefault((e.get("part", ""), e.get("check", "")), set()).add(e.get("plan", ""))
+        elif e["kind"] == "pass":
+            plans.setdefault(e.get("state", ""), set()).add(e.get("plan", ""))
+    for (part, check), ps in sorted(seen.items()):
+        if len(ps) >= rule("gate_new_plans"):
+            out.append(f"관찰 올리기: {part}의 관찰 검사 {check}가 계획 {', '.join(sorted(ps))}에서 막았을 것이다. 막았을 내용이 "
+                       "실제 결함이었는지 사고 기록과 견주고, 맞으면 observe를 빼 막는 검사로 올린다")
+    if not full:
+        return out
+    blocked = {e.get("part") for e in events if e["kind"] in ("next", "guard", "stop")}
+    names, quiet = {p["name"] for p in parts}, {}
+    for state, st in CFG["states"].items():
+        passed = plans.get(state, set())
+        for c in st.get("checks", []) if passed else []:
+            part = c.get("part", "")
+            if part not in names:
+                continue
+            if c.get("observe") and (part, c["check"]) not in seen:
+                out.append(f"빼기 후보: {part}의 관찰 검사 {c['check']}({state})가 최근 계획 {rule('gate_relax_window')}개 동안 "
+                           f"한 번도 걸리지 않았다(그 상태를 지난 계획 {len(passed)}개). 뺀다")
+            elif not c.get("observe") and part not in blocked:
+                quiet.setdefault(part, []).append(f"{c['check']}({state})")
+    for part, cs in sorted(quiet.items()):
+        out.append(f"내리기 후보: {part}의 막는 검사 {', '.join(cs)}가 최근 계획 {rule('gate_relax_window')}개 동안 한 번도 막지 "
+                   "않았다. 막을 일이 없었는지, 검사가 있어 미리 고쳤는지는 기록으로 가릴 수 없으니 사용자와 보고 observe로 "
+                   "내리거나 둔다")
     return out
 
 
@@ -163,13 +209,14 @@ def report(flow):
                   for i in incidents[-30:]]
     else:
         lines.append("없음")
-    lines += ["", "## 부품 성적", "", "| 부품 | 막은 횟수 | 진짜 막힘 | 오탐 | 미판정 | 새어 나간 결함 | 검토 호출 | 검토 비용(USD) | 결함 지적 "
-              "| 형식 지적 |", "|---|---|---|---|---|---|---|---|---|---|"]
+    lines += ["", "## 부품 성적", "", "| 부품 | 막은 횟수 | 고쳐서 통과 | 오탐 | 미판정 | 관찰(막았을 횟수) | 새어 나간 결함 | 검토 호출 | "
+              "검토 비용(USD) | 결함 지적 | 형식 지적 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, r in sorted(scorecard(flow).items()):
-        lines.append(f"| {name} | {r['blocks']} | {r['true']} | {r['false']} | {r['open']} | "
+        lines.append(f"| {name} | {r['blocks']} | {r['true']} | {r['false']} | {r['open']} | {r['observed']} | "
                      f"{', '.join(r['leaks']) or 0} | {r['calls']} | {r['spent']:.2f} | {r['defects']} | {r['formats']} |")
-    lines += ["", "판정: 막힌 뒤 구조 버전과 엔진이 그대로인 채 같은 행동이 통과했으면 진짜 막힘, 구조나 엔진이 바뀐 뒤에 통과했으면 "
-              "오탐, 다시 통과한 기록이 없으면 미판정이다. 미판정은 사용자와 함께 본다. 결함 지적과 형식 지적은 검토자가 지적 앞에 붙인 "
+    lines += ["", "판정: 막힌 뒤 구조 버전과 엔진이 그대로인 채 같은 행동이 통과했으면 고쳐서 통과, 구조나 엔진이 바뀐 뒤에 통과했으면 "
+              "오탐, 다시 통과한 기록이 없으면 미판정이다. 고쳐서 통과는 작업을 고쳐 넘어갔다는 뜻이고, 막은 것이 실제 결함이었는지는 "
+              "사고 기록과 견줘야 안다. 미판정은 사용자와 함께 본다. 결함 지적과 형식 지적은 검토자가 지적 앞에 붙인 "
               "[결함], [형식] 표시를 센다.",
               "", "## 제안 초안", "",
               "기준(근거 없이 정한 값, [project]에서 바꾼다): " + ", ".join(f"{k} = {rule(k)}" for k in RULES), ""]
