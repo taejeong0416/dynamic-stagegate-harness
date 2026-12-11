@@ -560,18 +560,24 @@ def stop(inp):
 # 주입
 
 def context(event):
+    from .core import load
+    text = context_text(event, load())
+    if text:
+        name = "UserPromptSubmit" if event == "prompt" else "SessionStart"
+        emit({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}})
+
+
+def context_text(event, flow):
+    """주입할 글. prompt는 메시지마다, 그 밖은 SessionStart. 넣을 것이 없으면 빈 글. diagnose가 길이를 잰다"""
     from .cli import status_text
-    from .core import CLOSED, ENGINE, P, ROOT, load
-    flow = load()
+    from .core import CLOSED, ENGINE, P, ROOT
     if event == "prompt":  # 매 메시지에는 계획마다 한 줄만
         active = [f"{pid} {p['title']}: {p['state']}" for pid, p in flow["plans"].items() if p["state"] not in CLOSED]
         if not active:
-            return
-        emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext":
-              "[gate] 진행 중인 계획: " + "; ".join(active) + ". 계획 작업이면 python -X utf8 .gate/gate.py status로 할 일을 "
-              "보고 그 상태에 맞춰 하며, 다음 상태로는 next로만 넘어간다. 흐름과 관계없는 질문이나 부가 작업이면 이 목록을 "
-              "따르지 않는다."}})
-        return
+            return ""
+        return ("[gate] 진행 중인 계획: " + "; ".join(active) + ". 계획 작업이면 python -X utf8 .gate/gate.py status로 할 일을 "
+                "보고 그 상태에 맞춰 하며, 다음 상태로는 next로만 넘어간다. 흐름과 관계없는 질문이나 부가 작업이면 이 목록을 "
+                "따르지 않는다.")
     parts = ["[gate] 진행 중인 계획과 지금 상태의 할 일이다(.gate/GATE.md). 계획 작업은 이 상태에 맞춰 하고, 다음 상태로는 "
              "python -X utf8 .gate/gate.py next로만 넘어간다. 흐름과 관계없는 질문이나 부가 작업이면 따르지 않는다.",
              status_text(flow)]
@@ -607,7 +613,7 @@ def context(event):
     ctx = "\n\n".join(parts)
     if len(ctx) > CONTEXT_CAP:
         ctx = ctx[:CONTEXT_CAP] + f"\n…(잘림. 전문은 {P['status_file'] or '상태 파일'}과 python -X utf8 .gate/gate.py status)"
-    emit({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}})
+    return ctx
 
 
 def cut(s, n=160):

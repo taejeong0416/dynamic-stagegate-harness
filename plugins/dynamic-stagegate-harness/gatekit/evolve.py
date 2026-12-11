@@ -366,6 +366,18 @@ def _durations(p):
     return out
 
 
+def fixed_cost(flow):
+    """하네스가 에이전트 컨텍스트에 늘 넣는 글의 길이. 안내를 줄이는 구조 변경의 전후를 이 수치로 견준다"""
+    from .cli import status_text
+    from .hooks import CONTEXT_CAP, context_text
+    session, prompt = context_text("session", flow), context_text("prompt", flow)
+    return ["## 하네스 고정 비용", "",
+            f"- SessionStart 주입: {len(session):,}자(상한 {CONTEXT_CAP:,}자)",
+            f"- 메시지마다 넣는 계획 목록: {len(prompt):,}자",
+            f"- status 출력: {len(status_text(flow)):,}자",
+            "- 검토 왕복은 위 검토 호출 표의 들어온 횟수당 호출로 본다"]
+
+
 def diagnose(flow):
     hz = flow.get("harness", {})
     since_ts, since_commit = hz.get("ts", 0), hz.get("commit") or ""
@@ -424,11 +436,12 @@ def diagnose(flow):
                      + "; ".join(x[:60] for x in d["fail"][:3]) + " |")
     lines += ["", "## 검토 호출", ""]
     if spend:
-        lines += ["| 종류 | 상태 | 호출 수 | 비용 합계(USD) | 모델/추론 단계 |", "|---|---|---|---|---|"]
-        lines += [f"| {k} | {s} | {n} | {usd:.2f} | {', '.join(sorted(ms))} |"
-                  for (k, s), (n, usd, ms) in sorted(spend.items())]
+        lines += ["| 종류 | 상태 | 호출 수 | 들어온 횟수당 호출 | 비용 합계(USD) | 모델/추론 단계 |", "|---|---|---|---|---|---|"]
+        lines += [f"| {k} | {s} | {n} | {n / max(stat.get((k, s), {}).get('visits', 0), 1):.1f} | {usd:.2f} | "
+                  f"{', '.join(sorted(ms))} |" for (k, s), (n, usd, ms) in sorted(spend.items())]
     else:
         lines.append("없음")
+    lines += ["", *fixed_cost(flow)]
     lines += ["", "## 되돌아간 경로", ""]
     if edges:
         lines += ["| 종류 | 떠난 상태 | 돌아간 상태 | 횟수 | 이유 |", "|---|---|---|---|---|"]

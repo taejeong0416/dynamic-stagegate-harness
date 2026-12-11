@@ -40,7 +40,12 @@ def todo(p):
 
 
 def show_todo(pid, p):
+    """새 상태의 할 일. 다시 들어온 상태는 앞 방문과 할 일이 같아 한 줄로 줄인다(검토 왕복마다 같은 안내가 컨텍스트에 쌓였다)"""
     print(f"{pid} {p['title']}: {p['state']} ({p['kind']}, 계획 파일 {p['plan']})")
+    n = p.get("visits", {}).get(p["state"], 1)
+    if n > 1 and todo(p):
+        print(f"  - {n}회차라 할 일은 앞 방문과 같다. 전문은 {CLI} status {pid}")
+        return
     for t in todo(p):
         print("  - " + t)
 
@@ -386,12 +391,12 @@ def status_line(flow):
     return "\n".join(out)
 
 
-def status_text(flow):
+def status_text(flow, only=None):
     lines = [f"구조 버전 {CFG['version']}"]
     if CFG["stages"]:
         name = next((st.get("name", "") for st in CFG["stages"] if st["n"] == flow.get("stage")), "")
         lines.append(f"프로젝트 {flow.get('stage')}단계 {name}".rstrip())
-    active = {k: v for k, v in flow["plans"].items() if v["state"] not in CLOSED}
+    active = {k: v for k, v in flow["plans"].items() if v["state"] not in CLOSED and (not only or k == only)}
     if not active:
         lines.append(f"진행 중인 계획 없음. 시작: {CLI} start --kind <{'|'.join(CFG['kinds'])}> --title \"...\"")
     for pid, p in active.items():
@@ -408,7 +413,9 @@ def status_text(flow):
 
 
 def cmd_status(a, flow):
-    print(status_line(flow) if a.line else status_text(flow))
+    if a.pid and a.pid not in flow["plans"]:
+        sys.exit(f"{a.pid}가 없다")
+    print(status_line(flow) if a.line else status_text(flow, a.pid))
 
 
 def staged():
@@ -570,6 +577,7 @@ def main(argv=None):
     g.add_argument("n", type=int)
     g.add_argument("--decision", required=True)
     st = sub.add_parser("status")
+    st.add_argument("pid", nargs="?", help="이 계획만 출력")
     st.add_argument("--line", action="store_true")
     sub.add_parser("git-pre-commit")
     cm = sub.add_parser("git-commit-msg")

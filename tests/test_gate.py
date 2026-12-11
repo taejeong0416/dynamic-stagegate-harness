@@ -398,6 +398,24 @@ class FlowTest(Repo):
         self.gate("back", "P002", "IMPLEMENT", "--why", "w", "--defect", "plan")
         self.assertIn("  [IMPLEMENT 2회차] → RECORD → DONE", self.gate("status").stdout)
 
+    def test_다시_들어온_상태는_할_일을_한_줄로_줄이고_진단에_고정_비용을_낸다(self):
+        self.gate("start", "--kind", "chore", "--title", "q", "--with", "quick")
+        self.gate("start", "--kind", "chore", "--title", "t")
+        self.write("src/a.py", "a = 2\n")
+        self.fill_chore("P002")
+        self.git("add", "src/a.py", "plans")
+        self.git("commit", "-qm", "feat: a")
+        self.gate("next", "P002")
+        out = self.gate("back", "P002", "IMPLEMENT", "--why", "w", "--defect", "plan").stdout
+        self.assertIn("2회차라 할 일은 앞 방문과 같다. 전문은 python -X utf8 .gate/gate.py status P002", out)
+        out = self.gate("status", "P002").stdout
+        self.assertIn("P002 t: IMPLEMENT", out)
+        self.assertNotIn("P001", out)
+        self.assertIn("코드를 커밋한다", out)
+        diag = self.gate("diagnose").stdout
+        self.assertIn("## 하네스 고정 비용", diag)
+        self.assertRegex(diag, r"- SessionStart 주입: [\d,]+자\(상한 6,000자\)")
+
     def test_back은_max_visits에서_멈춘다(self):
         self.gate("start", "--kind", "chore", "--title", "t")
         self.write("src/a.py", "a = 2\n")
@@ -1198,7 +1216,7 @@ class FeatureTest(Repo):
         self.assertIn("P001 f: PLAN", self.gate("next", "P001", "--review").stdout)
         rev = json.loads((self.root / ".gate" / "state.json").read_text(encoding="utf-8"))["plans"]["P001"]["review"]
         self.assertEqual((rev["SPEC"]["calls"], rev["SPEC"]["spent"], rev["SPEC"]["model"]), (2, 1.0, "sonnet/high"))
-        self.assertIn("| feature | SPEC | 2 | 1.00 | sonnet/high |", self.gate("diagnose").stdout)
+        self.assertIn("| feature | SPEC | 2 | 1.0 | 1.00 | sonnet/high |", self.gate("diagnose").stdout)
 
     def test_같은_상태_검토가_연달아_FAIL하면_구조_점검을_지시하고_통과하면_센_수를_지운다(self):
         self.gate("start", "--kind", "feature", "--title", "f")
