@@ -1074,6 +1074,24 @@ class MlTest(Repo):
         self.assertIn("다른 계획의 커밋이 줄을 더하기만 했다", out)
         self.assertIn("P001 t: RECORD", out)
 
+    def test_바꾼_값의_옛_값이_기록_자리_밖에_남으면_알린다(self):
+        self.write("src/cfg.py", "alpha = 0.3\nbeta = 0.35\n")
+        self.write("docs/note.md", "가중치 방식은 rank 평균이다\n")
+        self.write("progress/decisions.md", "## 결정\n\nalpha 0.3을 0.5로 바꿨다\n")
+        self.git("add", "src/cfg.py", "docs/note.md", "progress/decisions.md")
+        self.git("commit", "-qnm", "chore: 값")
+        self.write("probe.py", "import json, sys\nsys.path.insert(0, '.gate')\nfrom gatekit import checks, core\n"
+                   "s = core.sections(open(sys.argv[1], encoding='utf-8').read())\n"
+                   "print(json.dumps(checks.leftover({'s': s}, {}), ensure_ascii=False))\n")
+        self.write("x.md", '## 결정\n\n- 바꾼 값: "0.3" -> "0.5"; "rank 평균" -> "점수 평균"; "gone" -> "x"\n')
+        got = json.loads(run([*PY, "probe.py", "x.md"], self.root).stdout)
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("바꾼 값 '0.3'이 남아 있다: src/cfg.py:1:alpha = 0.3.", got[0])  # 0.35는 다른 값이다
+        self.assertNotIn("decisions.md", got[0])
+        self.assertIn("docs/note.md:1:", got[1])
+        self.write("x.md", "## 결정\n\n- 바꾼 값: 없음\n")
+        self.assertEqual(json.loads(run([*PY, "probe.py", "x.md"], self.root).stdout), [])
+
     def test_조기_종료_파일이_있어도_서버_확인이_실패하면_막고_틀_경로는_서버에_넘기지_않는다(self):
         self.write("results/early.csv", "x\n")
         self.write("probe.py", "import json, sys\nsys.path.insert(0, '.gate')\nfrom gatekit import checks, core\n"

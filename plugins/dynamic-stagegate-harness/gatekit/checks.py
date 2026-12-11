@@ -149,6 +149,26 @@ def not_results(paths):
 
 
 @check
+def leftover(ctx, spec):
+    """section 절(기본 결정) item 칸(기본 바꾼 값)에 '"옛 값" -> "새 값"'으로 적은 옛 값이 추적 파일에 남아 있지 않다.
+    계획 문서, .gate/, 결정 문서와 [records]의 보관 문서, 색인, 원장은 옛 값을 적는 자리라 보지 않는다. 결정을 바꾼 뒤
+    옛 용어와 수치를 저장소 전체에서 찾아 고치던 일을 대신한다(대회 2026-12-06)"""
+    from .records import REC
+    raw = bullets(ctx["s"].get(spec.get("section", "결정"), [])).get(spec.get("item", "바꾼 값"), "")
+    keep = {P["decisions_file"], REC["archive_file"], REC["index"], *REC["ledgers"]} - {""}
+    skip = [f":(exclude){P['plans_dir'].rstrip('/')}/", ":(exclude).gate/", *(f":(exclude){x}" for x in sorted(keep))]
+    out = []
+    for old in re.findall(r'"([^"]+)"\s*->', raw):
+        word = ["-w"] if re.fullmatch(r"[A-Za-z0-9_.]+", old) else []  # 한글은 조사가 붙어 단어 경계로 찾지 않는다
+        hits = git("grep", "-n", "-I", "-F", *word, "-e", old, "--", ".", *skip).splitlines()
+        if hits:
+            more = f" 외 {len(hits) - 5}곳" if len(hits) > 5 else ""
+            out.append(f"바꾼 값 '{old}'이 남아 있다: {', '.join(h[:80] for h in hits[:5])}{more}. 새 값으로 고치거나, 남겨야 하면 "
+                       "그 이유를 결정 문서에 쓴다")
+    return out
+
+
+@check
 def result_paths_ok(ctx, spec):
     """결과 파일 칸(results 검사와 같은 section, item, early)에 계획 문서나 기록 문서가 없다. 실행 전 상태에서 본다"""
     b = bullets(ctx["s"].get(spec.get("section", "실행 계획"), []))

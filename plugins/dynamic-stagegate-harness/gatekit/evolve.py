@@ -27,7 +27,7 @@ PARTS = GATE_DIR / "parts"
 COND_KEYS = {"option", "changed", "max_files", "not", "any"}
 MUST_PROTECT = (".gate/config.toml", ".gate/history/", ".gate/gatekit/")
 # 검사가 section을 주지 않을 때 쓰는 기본 절
-DEFAULT_SECTION = {"results": "실행 계획", "result_paths_ok": "실행 계획", "sample": "표본 실행", "choice": "결정", "numbers": "값 근거"}
+DEFAULT_SECTION = {"results": "실행 계획", "result_paths_ok": "실행 계획", "leftover": "결정", "sample": "표본 실행", "choice": "결정", "numbers": "값 근거"}
 # 검사가 기본값 없이 읽는 키
 REQUIRED = {"filled": ("section",), "table": ("section",), "paths_exist": ("section",),
             "refs": ("section", "file", "pattern"), "commit_since": ("path",), "unchanged": ("state",),

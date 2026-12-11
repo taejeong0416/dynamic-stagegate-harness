@@ -111,6 +111,7 @@ body = """
 body = """
 - 고른 갈래:
 - status.md 영향:
+- 바꾼 값:
 """
 
 [states.RESEARCH]
@@ -216,6 +217,7 @@ todo = [
   "\"결과별 다음 행동\"에서 결과에 맞는 갈래를 골라 \"결정\" 절에 쓴다.",
   "어느 갈래에도 맞지 않으면 \"고른 갈래\"에 \"예상 밖\"을 쓰고 start --from P###로 새 계획을 RESEARCH에서 시작한다.",
   "progress/status.md \"다음에 볼 것\"에 주는 영향을 쓰고 이 계획 번호를 적어 커밋한다.",
+  "이 결정으로 바꾼 용어나 수치가 있으면 \"바꾼 값\"에 \"옛 값\" -> \"새 값\"으로 쓴다. 여럿이면 ;로 나눈다. 옛 값이 저장소에 남아 있으면 관찰로 알린다.",
   "답에 \"결정\" 절 내용을 옮겨 쓴다.",
 ]
 checks = [
@@ -224,6 +226,7 @@ checks = [
   {check = "choice", section = "결정", item = "고른 갈래", options = "결과별 다음 행동", escape = "예상 밖"},
   {check = "commit_since", path = "progress/status.md", mention = true},
   {check = "doc_size"},
+  {check = "leftover", observe = true},
 ]
 
 [[attach]]
