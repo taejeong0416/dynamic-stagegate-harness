@@ -27,14 +27,14 @@ PARTS = GATE_DIR / "parts"
 COND_KEYS = {"option", "changed", "max_files", "not", "any"}
 MUST_PROTECT = (".gate/config.toml", ".gate/history/", ".gate/gatekit/")
 # 검사가 section을 주지 않을 때 쓰는 기본 절
-DEFAULT_SECTION = {"results": "실행 계획", "sample": "표본 실행", "choice": "결정", "numbers": "값 근거"}
+DEFAULT_SECTION = {"results": "실행 계획", "result_paths_ok": "실행 계획", "sample": "표본 실행", "choice": "결정", "numbers": "값 근거"}
 # 검사가 기본값 없이 읽는 키
 REQUIRED = {"filled": ("section",), "table": ("section",), "paths_exist": ("section",),
             "refs": ("section", "file", "pattern"), "commit_since": ("path",), "unchanged": ("state",),
             "test_edits": ("section",), "covers": ("section", "from"), "field": ("field",),
             "cell_max": ("section", "max")}
 # 계획 파일만 보고 판정하는 검사. 닫힌 계획에 새 구조의 검사를 다시 돌릴 수 있다
-REPLAYABLE = ("filled", "table", "covers", "cell_max", "choice", "refs", "paths_exist")
+REPLAYABLE = ("filled", "table", "covers", "cell_max", "choice", "refs", "paths_exist", "result_paths_ok")
 # command의 use가 가리킬 수 있는 [project] 명령
 COMMAND_USE = ("test", "affected")
 # [review] effort에 쓸 수 있는 claude --effort 값
@@ -442,7 +442,7 @@ def diagnose(flow):
     lines += ["", "## 막힌 기록(마지막 adopt 뒤)", ""]
     counts, misses = {}, {}
     for e in ev:
-        if e["kind"] in ("pass", "guard_pass"):
+        if e["kind"] in ("pass", "guard_pass", "note"):  # 막지 않은 기록
             continue
         if e["kind"] == "next":
             m = misses.setdefault((e.get("plan_kind", ""), e.get("state", ""), e["reason"][:70]), [0, set()])

@@ -123,7 +123,8 @@ def template_text(cfg, kind):
 
 def cond_holds(cond, p, s, cfg):
     """상태에 들를지 정하는 조건. 키를 모두 만족해야 한다.
-    option: start --with로 켠 선택, changed: 계획 시작 뒤 바뀐 파일이 패턴에 맞음(작업 트리 포함),
+    option: start --with로 켠 선택, changed: 계획 시작 뒤 바뀐 파일 가운데 계획 파일이 이름을 든 것이 패턴에 맞음(작업 트리
+    포함. 같이 도는 다른 계획의 파일로 조건이 맞던 일이 있었다, 대회 1118a83),
     max_files: 계획이 적은 코드 파일 수가 n 이하, not: 아래 조건의 부정, any: 아래 조건 중 하나"""
     for key, v in cond.items():
         if key == "option":
@@ -131,7 +132,8 @@ def cond_holds(cond, p, s, cfg):
         elif key == "changed":
             since = p.get("entered", {}).get("_start", {}).get("commit") or head()
             files = changed_since(since) | {x for _, x in dirty()}
-            ok = any(match(f, v) for f in files)
+            text = "\n".join(line for lines in s.values() for line in lines)
+            ok = any(match(f, v) and f in text for f in files)
         elif key == "max_files":
             ok = len(plan_files(s, cfg)) <= v
         elif key == "not":

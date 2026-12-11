@@ -14,7 +14,7 @@ import shlex
 import shutil
 import subprocess
 
-from .core import (CFG, CLOSED, GATE_DIR, ROOT, bullets, body, cfg_for, changed_since, dirty_code, filled, first, git, git_path,
+from .core import (CFG, CLOSED, GATE_DIR, P, ROOT, bullets, body, cfg_for, changed_since, dirty_code, filled, first, git, git_path,
                    is_code, is_test, new_numbers, now, num_value, plan_files, plan_hash, plan_text, result_paths, result_status,
                    sections, snapshot, tables)
 
@@ -126,9 +126,9 @@ def results(ctx, spec):
     paths, early = result_paths(b.get(item, "")), result_paths(b.get(early_item, ""))
     if not paths:
         return [f"'{name}' 절의 '{item}'에 확인할 경로가 없다(<이름>, {{k}} 같은 틀 문자가 붙은 경로는 빼고 본다)"]
-    bad = [x for x in paths + early if x.startswith((CFG["project"]["plans_dir"].rstrip("/") + "/", ".gate/"))]
+    bad = not_results(paths + early)
     if bad:
-        return [f"결과 파일로 계획 문서를 쓸 수 없다: {x}" for x in bad]
+        return bad
     since = ctx["p"]["entered"][ctx["state"]]["ts"]
     miss = result_status(paths, since)
     if miss and early and not any(x.startswith("(서버 확인 실패") for x in miss) and not result_status(early, since):
@@ -136,6 +136,24 @@ def results(ctx, spec):
                                            "넘어간다: " + "; ".join(miss))
         return []
     return miss
+
+
+def not_results(paths):
+    """결과 파일 자리에 쓸 수 없는 경로: 계획 문서, .gate/, 기록 문서(status_file, decisions_file, [records]의 보관 문서, 색인,
+    원장). 실행이 만들어 내는 파일이 아니라서 실행 상태에서 처음 막히면 실행을 다시 해야 한다(대회 2026-12-05 P124)"""
+    from .records import REC
+    docs = {P["status_file"], P["decisions_file"], REC["archive_file"], REC["index"], *REC["ledgers"]} - {""}
+    return [f"결과 파일로 {'계획 문서' if x.startswith((P['plans_dir'].rstrip('/') + '/', '.gate/')) else '기록 문서'}를 쓸 수 "
+            f"없다: {x}. 실행이 새로 만드는 파일을 쓴다" for x in paths
+            if x.startswith((P["plans_dir"].rstrip("/") + "/", ".gate/")) or x in docs]
+
+
+@check
+def result_paths_ok(ctx, spec):
+    """결과 파일 칸(results 검사와 같은 section, item, early)에 계획 문서나 기록 문서가 없다. 실행 전 상태에서 본다"""
+    b = bullets(ctx["s"].get(spec.get("section", "실행 계획"), []))
+    return not_results(result_paths(b.get(spec.get("item", "결과 파일"), "")) +
+                       result_paths(b.get(spec.get("early", "조기 종료 결과 파일"), "")))
 
 
 # 테스트를 돌리지 못한 종료 코드: pytest의 사용 오류(4)와 모은 테스트 없음(5), 셸의 실행 불가(126)와 명령 없음(127)
@@ -213,9 +231,28 @@ def code_unchanged(ctx, spec):
     if not files:
         return []
     since = ctx["p"]["entered"][ctx["state"]]["commit"]
-    moved = sorted(changed_since(since, *files) | {f for _, f in dirty_code(ctx["cfg"]) if f in files})
+    moved, loose = sorted(changed_since(since, *files)), sorted({f for _, f in dirty_code(ctx["cfg"]) if f in files})
+    if moved and not loose and others_grew(ctx["pid"], since, moved):
+        from .core import log_event
+        note = (f"{', '.join(moved)}는 {ctx['state']}에 들어온 뒤 다른 계획의 커밋이 줄을 더하기만 했다. 더한 줄이 이 계획의 실행 "
+                "경로에 들지 않는지 기록에 적는다")
+        ctx.setdefault("notes", []).append(note)
+        log_event("note", note, plan=ctx["pid"], state=ctx["state"], check="code_unchanged")
+        moved = []
+    moved = sorted(set(moved) | set(loose))
     return [f"{ctx['state']}에 들어온 뒤 계획의 코드 파일 {', '.join(moved)}가 바뀌었다. 결과가 앞에서 검사받은 코드에서 "
             "나왔다고 볼 수 없어, 코드 상태로 back해 다시 지난 뒤 다시 실행한다"] if moved else []
+
+
+def others_grew(pid, since, files):
+    """since 뒤 files를 바꾼 커밋이 모두 제목에 다른 계획 번호를 쓰고 이 계획 번호는 쓰지 않았으며, 지운 줄 없이 줄을 더하기만
+    했는가. 같이 도는 계획이 공유 파일에 줄을 더한 것은 이 계획이 검사받은 줄을 바꾸지 않는다(대회 47152ee). 커밋 제목에 계획
+    번호를 쓰지 않는 프로젝트에서는 맞지 않아 그대로 막는다"""
+    ids = re.compile(rf"(?<![\w]){re.escape(P['plan_prefix'])}\d{{3,}}(?![\w])")
+    subjects = git("log", "--format=%s", f"{since}..HEAD", "--", *files).splitlines()
+    removed = [x for x in git("diff", "-U0", f"{since}..HEAD", "--", *files).splitlines()
+               if x.startswith("-") and not x.startswith("---")]
+    return bool(subjects) and not removed and all(ids.search(x) and pid not in ids.findall(x) for x in subjects)
 
 
 @check

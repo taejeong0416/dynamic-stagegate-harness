@@ -187,7 +187,7 @@ class InstallTest(Repo):
         self.assertNotIn("조건이 맞는다", out)
         self.edit(".gate/local.toml", ('work = "service"', 'work = "agent"\ntests = "yes"'))
         out = self.gate("parts").stdout
-        self.assertIn("- feature v1 (library): 기능 경로(feature, refactor). 명세, 계획, 구현, 테스트, 기록으로 간다 "
+        self.assertIn("- feature v2 (library): 기능 경로(feature, refactor). 명세, 계획, 구현, 테스트, 기록으로 간다 "
                       "[조건이 거짓이 됐다(답 work = service, 아님(답 solo = yes)). 제거 제안서를 검토한다]", out)
         self.assertIn("(조건: 답 work = agent) [조건이 맞는다. 추가 제안서를 검토한다]", out)
 
@@ -410,6 +410,23 @@ class FlowTest(Repo):
         self.assertEqual(self.gate("next", "P001").returncode, 0)
         r = self.gate("back", "P001", "IMPLEMENT", "--why", "w", "--defect", "plan")
         self.assertIn("3번 들어왔다", r.stderr)
+
+    def test_changed_조건은_계획_파일이_이름을_든_파일만_센다(self):
+        self.edit(".gate/config.toml", ('when = {IMPLEMENT = {not = {option = "quick"}}}',
+                                        'when = {IMPLEMENT = {not = {option = "quick"}}, RECORD = {changed = ["docs/*"]}}'))
+        self.git("add", ".gate/config.toml")
+        self.assertEqual(self.git("commit", "-qm", "harness: 문서가 바뀐 계획만 RECORD").returncode, 0)
+        for pid, doc, named in (("P001", "docs/x.md", False), ("P002", "docs/y.md", True)):
+            self.gate("start", "--kind", "chore", "--title", "t")
+            self.write("src/a.py", f"a = '{pid}'\n")
+            self.write(doc, "x\n")
+            self.fill_chore(pid)
+            if named:
+                self.edit(f"plans/{pid}.md", ("| src/a.py | 새 파일 |", f"| src/a.py | 새 파일 |\n| {doc} | 설명 |"))
+            self.git("add", "src/a.py", doc, "plans")
+            self.git("commit", "-qm", f"feat: {pid}")
+            out = self.gate("next", pid).stdout
+            self.assertIn(f"{pid} t: RECORD" if named else "건너뜀: RECORD", out)
 
     def test_진입_상한은_승인으로_그_상태만_한_번_더_열고_답을_기다리는_동안_stop이_막지_않는다(self):
         self.gate("start", "--kind", "chore", "--title", "t")
@@ -986,6 +1003,32 @@ class MlTest(Repo):
         self.write("results/early.csv", "x\n")
         out = self.gate("next", "P001").stdout
         self.assertIn("'조기 종료 결과 파일' 1개가 있어 나머지 결과 파일 1개 없이 넘어간다", out)
+        self.assertIn("P001 t: RECORD", out)
+
+    def test_결과_파일_칸에_기록_문서를_쓰면_PLAN에서_막는다(self):
+        self.gate("start", "--kind", "tune", "--title", "t")
+        self.edit(self.PLAN, ("- 결과 파일:", "- 결과 파일: results/a.csv, progress/status.md"))
+        out = self.gate("next", "P001").stdout
+        self.assertIn("결과 파일로 기록 문서를 쓸 수 없다: progress/status.md", out)
+        self.assertNotIn("없다: results/a.csv", out)
+
+    def test_실행_상태에서_다른_계획이_줄을_더하기만_한_코드_파일은_막지_않는다(self):
+        self.to_implement()
+        self.implement("x = 7\n")
+        self.assertIn("P001 t: RUN", self.gate("next", "P001", "--review").stdout)
+        self.assertEqual(self.gate("run", "P001", "--eta", "23:59", "--basis", "b").returncode, 0)
+        self.write("results/early.csv", "x\n")
+        # 다른 계획이 코드 상태에서 한 커밋. 이 저장소에는 그 계획이 없어 pre-commit을 건너뛴다
+        self.write("src/m.py", "x = 7\ny = 2\n")
+        self.git("add", "src")
+        self.git("commit", "-qnm", "feat: y를 더함")
+        self.assertIn("src/m.py가 바뀌었다", self.gate("next", "P001").stdout)  # 계획 번호가 없는 커밋은 누구 것인지 모른다
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.write("src/m.py", "x = 7\ny = 2\n")
+        self.git("add", "src")
+        self.git("commit", "-qnm", "feat: P002 y를 더함")
+        out = self.gate("next", "P001").stdout
+        self.assertIn("다른 계획의 커밋이 줄을 더하기만 했다", out)
         self.assertIn("P001 t: RECORD", out)
 
     def test_조기_종료_파일이_있어도_서버_확인이_실패하면_막고_틀_경로는_서버에_넘기지_않는다(self):

@@ -1,13 +1,13 @@
 name = "experiment"
 description = "실험 경로(new, model, tune, freeze, repro). 조사와 후보에서 출발해 계획, 구현, 실행, 기록, 재계획으로 간다"
-version = 1
+version = 2
 origin = "library"
 applies_when = {answer = {work = "experiment"}}
 
 [project]
 plans_dir = "experiments/plans"
 plan_prefix = "P"
-code = ["experiments/*.py", "src/*.py", "submissions/*.py"]
+code = ["experiments/*.py", "experiments/*.sh", "src/*.py", "submissions/*.py"]
 tracked = ["progress", "experiments", "src", "submissions", "docs", ".gate", ".githooks"]
 files_section = "행 조건 대조표"
 unreviewed = ["기록", "결정", "실행 계획: 예상 소요 시간과 근거", "행 조건 대조표[3]"]
@@ -155,7 +155,7 @@ checks = [
 roles = ["plan"]
 sections = ["행 조건 대조표", "비교 기준", "결과별 다음 행동", "실행 계획"]
 todo = [
-  "\"행 조건 대조표\"에 아이디어 행의 조건 하나마다 구현할 파일과 함수를 쓴다.",
+  "\"행 조건 대조표\"에 아이디어 행의 조건 하나마다 구현할 파일과 함수를 쓴다. 실행에 쓸 experiments/의 .sh도 구현 파일 칸에 쓴다(표본 실행 커밋 검사와 커밋 허용이 이 칸을 본다).",
   "\"비교 기준\"에 기준 실험 번호와 판정 규칙(seed 수, 작은 차이의 처리)을 쓴다.",
   "\"결과별 다음 행동\"에 수치 경계를 붙인 갈래를 두 개 이상 쓴다. 어느 갈래에도 맞지 않으면 \"예상 밖이면 RESEARCH부터\"로 둔다.",
   "\"실행 계획\"에 실행 위치, 결과 파일 경로, 예상 소요 시간과 근거를 쓴다. 일찍 끝나는 갈래가 있으면 그 갈래에서도 생기는 파일을 \"조기 종료 결과 파일\"에 쓴다. 실행 비용이 작아 IMPLEMENT 코드 diff 검토를 건너뛸 실행이면 \"가벼운 실행\"에 \"예(이유)\"를 쓴다.",
@@ -167,10 +167,11 @@ checks = [
   {check = "filled", section = "비교 기준", items = ["기준 실험", "판정 규칙"]},
   {check = "table", section = "결과별 다음 행동", min_rows = 2},
   {check = "filled", section = "실행 계획", items = ["실행 위치", "결과 파일", "예상 소요 시간과 근거"]},
+  {check = "result_paths_ok"},
   {check = "refs", section = "비교 기준", pattern = "E\\d{3}", file = "experiments/log.csv"},
 ]
 context = ["progress/ideas.md", "progress/decisions.md", "progress/status.md", "experiments/log.csv"]
-review = "{plan}의 계획을 검토한다. 먼저 발췌 {context}를 읽고, 더 필요한 내용은 원본을 Grep으로 찾아 필요한 줄만 읽는다(발췌의 네 파일을 Read로 통째로 열지 않는다). 다음을 찾는다. (1) 아이디어 행 문장의 조건 중 '행 조건 대조표'에 없는 것 (2) decisions.md의 결정과 어긋나는 설정 (3) status.md 계획과 맞지 않는 '결과별 다음 행동' (4) 근거가 없는데 근거 있는 것처럼 적은 값 (5) '실행 계획'의 '가벼운 실행'이 '예'인데 예상 소요 시간과 근거로 보아 실행 비용이 작지 않거나 결과가 채택 후보로 이어져 IMPLEMENT 코드 diff 검토를 건너뛰면 안 되는 실행."
+review = "{plan}의 계획을 검토한다. 먼저 발췌 {context}를 읽고, 더 필요한 내용은 원본을 Grep으로 찾아 필요한 줄만 읽는다(발췌의 네 파일을 Read로 통째로 열지 않는다). 다음을 찾는다. (1) 아이디어 행 문장의 조건 중 '행 조건 대조표'에 없는 것 (2) decisions.md의 결정과 어긋나는 설정 (3) status.md 계획과 맞지 않는 '결과별 다음 행동' (4) 근거가 없는데 근거 있는 것처럼 적은 값 (5) '실행 계획'의 '가벼운 실행'이 '예'인데 예상 소요 시간과 근거로 보아 실행 비용이 작지 않거나 결과가 채택 후보로 이어져 IMPLEMENT 코드 diff 검토를 건너뛰면 안 되는 실행. 코드는 PLAN에서 고칠 수 없고 IMPLEMENT 코드 diff 검토가 보므로, 표본 실행이나 back으로 코드가 이미 있어도 코드의 구현 결함은 지적하지 않고 계획 파일 문장만 판정한다. FAIL로 낼 것은 고치지 않으면 구현이 틀리거나 통과 여부를 가릴 수 없게 되는 것뿐이다. 세부 경계 사례는 표본 실행과 IMPLEMENT 코드 diff 검토에서 보므로 여기서 요구하지 않는다."
 review_model = "sonnet"
 
 [states.IMPLEMENT]
