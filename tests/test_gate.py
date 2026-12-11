@@ -411,6 +411,35 @@ class FlowTest(Repo):
         r = self.gate("back", "P001", "IMPLEMENT", "--why", "w", "--defect", "plan")
         self.assertIn("3번 들어왔다", r.stderr)
 
+    def test_진입_상한은_승인으로_그_상태만_한_번_더_열고_답을_기다리는_동안_stop이_막지_않는다(self):
+        self.gate("start", "--kind", "chore", "--title", "t")
+        self.write("src/a.py", "a = 2\n")
+        self.fill_chore("P001")
+        self.git("add", "src/a.py", "plans")
+        self.git("commit", "-qm", "feat: a")
+        back = ["back", "P001", "IMPLEMENT", "--why", "w", "--defect", "plan"]
+        for _ in range(2):
+            self.gate("next", "P001")
+            self.gate(*back, "--approved", "상한 전이라 쓰이지 않는다")
+        self.gate("next", "P001")
+        r = self.gate(*back)
+        self.assertIn("--approved", r.stderr)
+
+        def plan():
+            return json.loads((self.root / ".gate" / "state.json").read_text(encoding="utf-8"))["plans"]["P001"]
+        self.assertEqual((plan().get("cap_wait", {}).get("state"), plan().get("extra_visits")), ("IMPLEMENT", None))
+        cmd = "python -X utf8 .gate/gate.py " + " ".join(back)
+        rows = [{"type": "user", "message": {"content": "다시 해 볼까"}},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash",
+                                                               "input": {"command": cmd}}]}}]
+        log = self.root / "t.jsonl"
+        log.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n", encoding="utf-8")
+        r = run([*PY, str(PLUGIN / "hooks" / "run.py"), "stop"], self.root,
+                json.dumps({"transcript_path": str(log), "session_id": "s"}), ENV | {"CLAUDE_PROJECT_DIR": str(self.root)})
+        self.assertNotIn("RECORD에 머물러", r.stdout)
+        self.assertEqual(self.gate(*back, "--approved", "한 번 더 해").returncode, 0)
+        self.assertEqual((plan().get("cap_wait"), plan()["extra_visits"]), (None, {"IMPLEMENT": 1}))
+
     def test_종류의_상한을_벗어나면_커밋과_next를_막는다(self):
         self.edit(".gate/config.toml", ("limit = {max_files = 5}", "limit = {max_files = 1}"))
         self.git("add", ".gate/config.toml")
@@ -899,6 +928,28 @@ class MlTest(Repo):
         self.assertIn("[단계 전환 검토] 2단계(결합)", self.gate("start", "--kind", "tune", "--title", "c").stdout)
         self.edit(self.PLAN, ("- 고른 갈래: 기각", "- 고른 갈래: 채택"))
         self.assertNotIn("[단계 전환 검토]", self.gate("start", "--kind", "tune", "--title", "d").stdout)
+
+    def test_결정_기록의_제목으로_단계_전환_검토와_기록_정리_권장을_기한까지_끈다(self):
+        self.stage2('exit = [{check = "recent_closed", n = 1, kind = "tune", states = ["ABANDONED"]}]')
+        self.gate("start", "--kind", "tune", "--title", "a")
+        self.gate("abandon", "P001", "--why", "w")
+        self.write("progress/status.md", "x" * 10001)
+
+        def session():
+            r = run([*PY, str(PLUGIN / "hooks" / "run.py"), "session"], self.root, "{}",
+                    ENV | {"CLAUDE_PROJECT_DIR": str(self.root)})
+            return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("[단계 전환 검토]", self.gate("start", "--kind", "tune", "--title", "b").stdout)
+        self.assertIn("[기록 정리 권장]", session())
+        self.assertIn("항목이 없다", self.gate("mute", "stage", "--until", "2099-01-01", "--decision", "결합을 이어 간다").stderr)
+        self.write("progress/decisions.md", "# 결정\n\n## 결합 단계로 간다\n\n## 결합을 이어 간다\n")
+        self.assertEqual(self.gate("mute", "stage", "--until", "2099-01-01", "--decision", "결합을 이어 간다").returncode, 0)
+        self.assertEqual(self.gate("mute", "records", "--until", "2099-01-01", "--decision", "결합을 이어 간다").returncode, 0)
+        self.assertNotIn("[단계 전환 검토]", self.gate("start", "--kind", "tune", "--title", "c").stdout)
+        self.assertNotIn("[단계 전환 검토]", session())
+        self.assertNotIn("[기록 정리 권장]", session())
+        self.assertEqual(self.gate("mute", "stage", "--until", "2000-01-01", "--decision", "결합을 이어 간다").returncode, 0)
+        self.assertIn("[단계 전환 검토]", self.gate("start", "--kind", "tune", "--title", "d").stdout)
 
     def test_단계의_require_검사를_채우지_못하면_새_계획을_막고_계획을_읽는_검사는_lint가_막는다(self):
         self.stage2('require = [{check = "field", path = "docs/a.md", field = "재현 확인"}]')
@@ -1662,6 +1713,27 @@ class GuardTest(Repo):
                 json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd.format("전부 승인")},
                             "transcript_path": str(log)}), ENV | {"CLAUDE_PROJECT_DIR": str(self.root)})
         self.assertIn("이번 턴 사용자 입력에 없다", r.stdout)
+
+    def test_진입_상한_승인은_이번_턴_입력이나_기한_안의_위임_문장이어야_한다(self):
+        log = self.root / "t.jsonl"
+        log.write_text(json.dumps({"type": "user", "message": {"content": "그래 한 번 더 해. 남은 건 알아서 해"}}) + "\n",
+                       encoding="utf-8")
+
+        def guard(cmd):
+            return run([*PY, str(PLUGIN / "hooks" / "run.py"), "guard"], self.root,
+                       json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}, "transcript_path": str(log)}),
+                       ENV | {"CLAUDE_PROJECT_DIR": str(self.root)}).stdout
+        back = 'python -X utf8 .gate/gate.py back P001 IMPLEMENT --why w --defect plan --approved "{}"'
+        self.assertEqual(guard(back.format("한 번 더 해")), "")
+        self.assertIn("이번 턴 사용자 입력에 없", guard(back.format("계속해")))
+        self.assertIn("이번 턴 사용자 입력에 없", guard('python -X utf8 .gate/gate.py next P001 --approved "계속해"'))
+        self.assertIn("이번 턴 사용자 입력에 없", guard('python -X utf8 .gate/gate.py delegate --quote "다 맡길게" --until 2099-01-01'))
+        self.assertEqual(guard('python -X utf8 .gate/gate.py delegate --quote "알아서 해" --until 2099-01-01'), "")
+        self.assertEqual(self.gate("delegate", "--quote", "알아서 해", "--until", "2099-01-01").returncode, 0)
+        log.write_text(json.dumps({"type": "user", "message": {"content": "다음 거 해"}}) + "\n", encoding="utf-8")
+        self.assertEqual(guard('python -X utf8 .gate/gate.py next P001 --approved "알아서 해"'), "")
+        self.assertEqual(self.gate("delegate", "--quote", "알아서 해", "--until", "2000-01-01").returncode, 0)
+        self.assertIn("위임 문장", guard('python -X utf8 .gate/gate.py next P001 --approved "알아서 해"'))
 
     def test_승인_방식이_auto면_adopt에_승인_문장이_없어도_된다(self):
         for cmd in ("python -X utf8 .gate/gate.py adopt H001", 'echo x && python -X utf8 .gate/gate.py adopt H001'):

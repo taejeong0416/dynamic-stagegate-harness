@@ -411,8 +411,9 @@ def stage_checks(flow, key):
 
 def stage_due(flow):
     """지금 단계에 exit 검사가 있고 모두 통과하면 단계 전환 검토를 권하는 문장"""
+    from .core import muted
     st = next((x for x in CFG["stages"] if x["n"] == flow.get("stage")), {})
-    if not st.get("exit") or stage_checks(flow, "exit"):
+    if not st.get("exit") or muted(flow, "stage") or stage_checks(flow, "exit"):
         return ""
     return (f"[단계 전환 검토] {st['n']}단계({st.get('name', '')})의 넘어가는 조건(exit)을 모두 채웠다. 다음 단계로 넘어갈지 "
             "권장안과 함께 사용자에게 한 번 묻고, 넘어가기로 하면 결정 문서에 쓴 뒤 gate stage로 바꾼다.")

@@ -15,7 +15,7 @@ import subprocess
 import time
 import tokenize
 import tomllib
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -281,6 +281,18 @@ def save(flow):
 
 def now():
     return datetime.now().strftime("%Y-%m-%dT%H:%M")
+
+
+def muted(flow, what):
+    """사용자와 정한 결정으로 기한까지 끈 알림인가(gate mute). what은 stage(단계 전환 검토)나 records(기록 정리 권장)"""
+    m = (flow or {}).get("mute", {}).get(what)
+    return bool(m) and date.today().isoformat() <= m["until"]
+
+
+def delegated(flow, quote):
+    """quote가 기한 안의 위임 문장인가(gate delegate). 사용자가 남은 기간의 판단을 맡긴 문장이다"""
+    d = (flow or {}).get("delegate")
+    return bool(d) and bool(quote) and d["quote"] == quote and date.today().isoformat() <= d["until"]
 
 
 def first(p, state):

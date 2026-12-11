@@ -37,6 +37,8 @@ HOOK_OFF = re.compile(r"--no-verify\b|\bgit\b[^;&|\n]*\bcommit\b[^;&|\n]*\s-[a-z
 # 커밋 메시지 인자. 메시지 속 단어를 -n으로 잘못 읽지 않게 검사 전에 뺀다
 MSG_ARG = re.compile(r"(\s(?:-[a-zA-Z]*m|--message)(?:\s+|=))(?:\"[^\"]*\"|'[^']*')")
 INCIDENT = re.compile(r"\bincident\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
+APPROVED = re.compile(r"\.gate/gate\.py\s+(?:next|back)\b[^;&|\n]*?--approved\s+(?:\"([^\"]*)\"|'([^']*)')")
+DELEGATE = re.compile(r"\.gate/gate\.py\s+delegate\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
 ADOPT = re.compile(r"\badopt\s+(\S+)\s+--approved\s+(?:\"([^\"]*)\"|'([^']*)')")
 SHELL_WRITE = re.compile(r"(>>?|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|Set-Content|Out-File|Add-Content|Copy-Item|Move-Item)"
                          r"[^\n|;&]*?([\w.][\w./-]*\.\w+)")
@@ -229,6 +231,18 @@ def guard(inp):
         if not quote or quote not in prompt:
             deny("adopt --approved의 문장이 이번 턴 사용자 입력에 없다. 제안서의 바꾸는 것과 근거를 사용자에게 보이고, "
                  "사용자가 승인한 문장을 그대로 넣는다.")
+    for m in APPROVED.finditer(cmd):  # 진입 상한을 넘기는 승인은 이번 턴 사용자 입력이거나 기한 안의 위임 문장이어야 한다
+        from .core import delegated
+        quote = " ".join((m.group(1) or m.group(2) or "").split())
+        prompt = read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
+        if not quote or (quote not in prompt and not delegated(load(), quote)):
+            deny("--approved의 문장이 이번 턴 사용자 입력에 없고 기한 안의 위임 문장(gate delegate)도 아니다. 사용자에게 계속할지 "
+                 "묻고 그 답을 그대로 넣는다.")
+    for m in DELEGATE.finditer(cmd):  # 위임 문장은 사용자가 이번 턴에 쓴 문장이어야 한다
+        quote = " ".join((m.group(1) or m.group(2) or "").split())
+        prompt = read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
+        if not quote or quote not in prompt:
+            deny("delegate --quote의 문장이 이번 턴 사용자 입력에 없다. 사용자가 판단을 맡긴 문장을 그대로 넣는다.")
     m = INCIDENT.search(cmd) if re.search(r"\.gate/gate\.py\s+incident\b", cmd) else None
     if m:  # 사용자가 지적한 사고는 그 문장이 이번 턴 입력에 있어야 한다
         quote = " ".join((m.group(1) or m.group(2) or "").split())
@@ -500,6 +514,8 @@ def stop_problems(inp):
         p = flow["plans"][pid]
         if p.get("hold") and p["hold"]["quote"] in t["prompt"]:
             continue
+        if p.get("cap_wait"):  # 진입 상한에 걸려 사용자에게 방향을 물었다
+            continue
         st = state_def(p)
         if p["state"] in cfg_for(p)["project"]["stop_states"]:
             problems.append(f"{pid} {p['title']}가 {p['state']}에 머물러 있다. 할 일을 하고 "
@@ -582,8 +598,9 @@ def context(event):
     from .checks import stage_due
     if stage_due(flow):
         parts.append(stage_due(flow))
+    from .core import muted
     from .records import due
-    tidy = due(flow)
+    tidy = [] if muted(flow, "records") else due(flow)
     if tidy:
         parts.append("[기록 정리 권장] " + "; ".join(tidy) + ". 사용자에게 정리할지 한 번 묻고, 하기로 하면 정리 종류의 "
                      "계획을 시작한다(python -X utf8 .gate/gate.py records로 크기를 본다).")

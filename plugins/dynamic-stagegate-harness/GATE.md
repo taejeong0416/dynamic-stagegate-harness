@@ -9,17 +9,23 @@
 | 명령 | 동작 |
 |---|---|
 | `start --kind <종류> --title "<제목>" [--with <선택>] [--from P001]` | 계획 파일을 만들고 첫 상태로 시작한다. `--with`는 종류의 options에 있는 선택 상태를 켠다 |
-| `next P001 [--review]` | 지금 상태의 조건을 검사하고, 통과하면 조건이 맞는 다음 상태로 옮긴다. 조건이 맞지 않는 상태는 건너뛰고 기록한다 |
-| `back P001 <상태> --why "..." --defect <분류>` | 앞 상태로 돌아간다. 종류의 back에 지금 상태가 있으면 거기 적힌 상태로만 간다. 되돌아가는 원인의 분류(logic 코드 논리, data 데이터 형태나 누수, resource 시간과 메모리와 디스크, env 실행 환경, plan 계획이나 판정 기준)를 받아 사고로 남긴다 |
+| `next P001 [--review] [--approved "..."]` | 지금 상태의 조건을 검사하고, 통과하면 조건이 맞는 다음 상태로 옮긴다. 조건이 맞지 않는 상태는 건너뛰고 기록한다. 들어갈 상태에 이미 max_visits번 들어왔으면 멈추고 사용자에게 방향을 묻게 한다(아래 "진입 상한") |
+| `back P001 <상태> --why "..." --defect <분류> [--approved "..."]` | 앞 상태로 돌아간다. 종류의 back에 지금 상태가 있으면 거기 적힌 상태로만 간다. 되돌아가는 원인의 분류(logic 코드 논리, data 데이터 형태나 누수, resource 시간과 메모리와 디스크, env 실행 환경, plan 계획이나 판정 기준)를 받아 사고로 남긴다 |
 | `incident --defect <분류> --note "..." [--plan P001] [--state <상태>] [--quote "..."]` | 통과한 뒤에 드러난 결함을 사고로 남긴다. 결과가 무효였거나 사용자가 결함을 지적했을 때 쓴다. `--quote`는 사용자가 이번 턴에 쓴 문장이어야 한다 |
 | `run P001 --eta HH:MM --basis "..."` | 실행 상태에서 예상 종료 시각과 근거를 적는다. 이때 이미 넘긴 상태의 절 기록을 고정하고, 상태 파일을 git이 추적하면 상태 파일만 `docs: P001 실행 기록`으로 바로 커밋한다. 실행 중에 예상이 바뀌면 다시 적어 시각을 고친다. 실행 기록은 상태를 옮기면 계획의 runs 이력으로 넘어가 status와 검사에서 빠진다. 같은 실행 상태에 다시 들어오면 새로 적어야 한다 |
 | `abandon P001 --why "..."` | 계획을 그만둔다 |
 | `hold P001 --quote "..."` | 사용자가 이번 턴에 멈추라고 한 문장을 적는다. 그 문장이 든 턴에서는 stop hook이 이 계획으로 막지 않는다 |
 | `stage <n> --decision "..."` | stages가 있는 구조에서 프로젝트 단계를 바꾼다 |
+| `delegate --quote "..." --until YYYY-MM-DD` | 사용자가 남은 기간의 판단을 맡긴 문장을 적는다. 그날까지 진입 상한의 `--approved`에 이 문장을 쓸 수 있다. guard가 그 문장이 이번 턴 사용자 입력에 있는지 본다 |
+| `mute <stage\|records> --until YYYY-MM-DD --decision "<제목>"` | 사용자와 정한 결정으로 단계 전환 검토(stage)나 기록 정리 권장(records)을 그날까지 띄우지 않는다. 결정 문서(decisions_file)에 그 제목의 항목이 먼저 있어야 한다. 하네스 점검 권장은 끌 수 없다 |
 | `status [--line]` | 진행 중인 계획과 할 일, 종류의 상태 경로를 출력한다. 경로에는 지난 상태를 ✓, 건너뛴 상태를 건너뜀, 지금 상태를 [ ]로 표시하고 두 번째 방문부터 회차를 붙인다. `--line`은 계획마다 번호, 종류, 상태 경로, 실행 기록에 적은 예상 종료 시각을 statusline용으로 한 줄씩 출력하고, stages가 있으면 첫 줄 앞에 프로젝트 단계를 붙인다. Claude Code statusline에 띄우려면 플러그인의 `scripts/statusline.py --install`로 켜는데, 켤지는 setup skill이 묻는다 |
 | `records` | 현재 상태 문서, 보관 문서, 상태 파일의 크기와 정리를 권하는 이유를 출력한다 |
 
 명령은 모두 `python -X utf8 .gate/gate.py` 뒤에 붙인다.
+
+### 진입 상한
+
+계획이 같은 상태에 `[project] max_visits`번 들어온 뒤 `next`나 `back`으로 그 상태에 다시 들어가려 하면 멈춘다. 계획 기록에는 답을 기다린다는 표시(cap_wait)가 남고, 그동안 stop hook은 이 계획의 상태로 턴을 막지 않는다. 에이전트는 사용자에게 방향을 묻는다. 계속하기로 하면 같은 명령에 `--approved "<사용자가 이번 턴에 쓴 문장>"`을 붙여 다시 실행하고, 그러면 그 상태의 상한만 한 번 늘어난다. 구조 문제면 evolve skill로 제안서를 쓰고, 그만두면 abandon한다. guard는 승인 문장이 이번 턴 사용자 입력에 있거나 기한 안의 위임 문장(`delegate`)인지 본다. 상한은 같은 상태에 들어온 횟수를 세고, 같은 상태의 검토 FAIL은 review_fail_cap이 따로 센다.
 
 ## 구조 바꾸기
 
@@ -110,7 +116,7 @@ parts.lock에는 부품마다 버전, 출처, 파일 해시(hash), 라이브러�
 
 참조는 현재 상태 문서와 보관 문서가 인용한 계획 번호와 `[review] cite` 패턴이다. 계획 번호는 계획 기록이나 계획 파일이 있으면, 그 밖의 참조는 ledgers 문서에 있으면 풀린다.
 
-현재 상태 문서가 상한을 넘거나 마지막 정리 뒤 닫힌 계획이 cleanup_every개가 되면 SessionStart가 기록 정리를 권한다. 정리 경로 부품(cleanup)의 tidy 종류는 SURVEY에서 정리 전 상태를 재고, TIDY에서 닫힌 항목을 보관 문서로 옮기고, CONFIRM에서 kept와 doc_size로 확인한다. 종류에 `any_stage = true`를 두면 프로젝트 단계와 관계없이 시작할 수 있다.
+현재 상태 문서가 상한을 넘거나 마지막 정리 뒤 닫힌 계획이 cleanup_every개가 되면 SessionStart가 기록 정리를 권한다. 사용자가 미루기로 하면 `mute records`로 기한까지 끈다. 정리 경로 부품(cleanup)의 tidy 종류는 SURVEY에서 정리 전 상태를 재고, TIDY에서 닫힌 항목을 보관 문서로 옮기고, CONFIRM에서 kept와 doc_size로 확인한다. 종류에 `any_stage = true`를 두면 프로젝트 단계와 관계없이 시작할 수 있다.
 
 ## 구조 파일 형식
 
@@ -125,7 +131,7 @@ parts.lock에는 부품마다 버전, 출처, 파일 해시(hash), 라이브러�
 
 checks의 검사와 review_when에는 `only = [종류]`나 `skip = [종류]`를 붙여 적용할 종류를 고른다.
 
-단계의 exit와 require에는 계획 파일 없이 도는 검사만 쓴다. 기본 검사로는 field, doc_size, recent_closed가 있고, 프로젝트 고유의 조건은 부품 checks.py의 검사로 쓴다. 지금 단계의 exit 검사가 모두 통과하면 SessionStart와 `start`가 "[단계 전환 검토]"를 띄우고, 에이전트는 다음 단계로 넘어갈지 사용자에게 묻는다. 단계를 바꾸지는 않고 막지도 않는다. require 검사가 통과하지 않으면 `start`가 그 단계의 새 계획을 막고, `any_stage = true`인 종류는 막지 않는다. recent_closed는 이번 단계에서 닫힌 계획 가운데 최근 n개(기본 1)가 모두 조건에 맞는지 본다. kind로 종류를, states(기본 DONE)로 닫힌 상태를 고르고, item("절: 항목")과 pattern을 주면 그 항목 값이 정규식에 맞아야 한다. 예를 들어 `exit = [{check = "recent_closed", n = 3, kind = "tune", item = "결정: 고른 갈래", pattern = "기각"}]`이면 tune 계획이 세 번 연달아 기각으로 끝났을 때 전환 검토를 띄운다.
+단계의 exit와 require에는 계획 파일 없이 도는 검사만 쓴다. 기본 검사로는 field, doc_size, recent_closed가 있고, 프로젝트 고유의 조건은 부품 checks.py의 검사로 쓴다. 지금 단계의 exit 검사가 모두 통과하면 SessionStart와 `start`가 "[단계 전환 검토]"를 띄우고, 에이전트는 다음 단계로 넘어갈지 사용자에게 묻는다. 사용자가 단계를 넘기지 않기로 하면 결정 문서에 그 결정을 쓰고 `mute stage --until <날짜> --decision "<제목>"`으로 그날까지 띄우지 않는다. 단계를 바꾸지는 않고 막지도 않는다. require 검사가 통과하지 않으면 `start`가 그 단계의 새 계획을 막고, `any_stage = true`인 종류는 막지 않는다. recent_closed는 이번 단계에서 닫힌 계획 가운데 최근 n개(기본 1)가 모두 조건에 맞는지 본다. kind로 종류를, states(기본 DONE)로 닫힌 상태를 고르고, item("절: 항목")과 pattern을 주면 그 항목 값이 정규식에 맞아야 한다. 예를 들어 `exit = [{check = "recent_closed", n = 3, kind = "tune", item = "결정: 고른 갈래", pattern = "기각"}]`이면 tune 계획이 세 번 연달아 기각으로 끝났을 때 전환 검토를 띄운다.
 
 when의 조건 키는 option(켠 선택), changed(계획 시작 뒤 바뀐 파일 패턴), max_files(계획의 코드 파일 수 상한), not, any다. 예를 들어 `MIGRATE = {changed = ["migrations/*"]}`는 migrations/가 바뀐 계획만 MIGRATE에 들르게 한다.
 
@@ -161,8 +167,8 @@ review 지시문에는 `{plan}`, `{title}`, `{kind}`, `{state}`, `{diff}`, `{con
 
 | 장치 | 막는 경우 |
 |---|---|
-| guard (PreToolUse) | code 파일이 코드 상태인 계획의 files_section 절에 없는데 고칠 때(pre-commit과 같은 기준). 코드 상태인 계획이 모두 edit = "tests" 상태인데 테스트가 아닌 code 파일을 고칠 때. 상태 파일, .git/, 구조 파일(config.toml, history, gatekit, parts, local.toml, parts.lock)과 git hook을 직접 쓸 때. 구조 파일이나 그 파일이 든 폴더(.gate/gatekit, .gate)가 나오는 셸 명령이 쓰기, 복사, 이동, 삭제 명령이나 인터프리터를 쓸 때(gate 명령, 읽기 명령, 색인에서만 지우는 `git rm --cached`만 이은 명령은 통과). 상태를 gate 명령과 읽기 명령 말고 다른 방법으로 다룰 때. glob으로 쓴 경로는 저장소에서 펼쳐 상태 파일과 구조 파일을 찾는다. adopt의 승인 문장이나 incident의 --quote 문장이 이번 턴 사용자 입력에 없을 때(다른 명령과 이어도 본다). check-proposal을 돌리는데 제안서 "사용자 결정" 절의 인용이 이 세션 사용자 입력에 없을 때. 부품의 `[[guard]]` pattern에 맞는 명령일 때. hook을 우회할 때. [remote]가 있으면 커밋하지 않은 코드나 gate run 기록 없이 ssh로 작업을 띄우거나 코드를 올릴 때, ssh로 저장소 code 파일을 그 자리에서 돌리는데 gate run 기록이 있는 실행 상태나 exec_states 상태인 계획이 없고 sample_states 상태의 표본 경로 명령도 아닐 때 |
-| stop (Stop) | 이 세션이 고친 코드, 하네스, 상태 파일에 커밋하지 않은 변경이 있을 때(.gitignore에 넣은 파일은 보지 않는다). 이번 턴에 고친 문서는 알리기만 한다. 이번 턴에 서버 작업을 띄웠거나 ssh로 저장소 코드를 run_in_background로 돌렸는데 답에 남은 시간과 끝나는 시각이 없을 때(PreToolUse hook이 막아 돌지 않은 명령은 세지 않는다). 이번 턴에 다룬 계획이 stop_states에 머물 때. 일반 질문이나 부가 작업 턴은 앞 턴의 계획 상태로 막지 않는다. 5번 연속 막으면 통과시킨다. 고친 파일, 다룬 계획, 띄운 명령은 대화 기록의 도구 호출과 record(PostToolUse) hook이 남긴 세션 기록에서 함께 모은다. Code Mode 코드 안의 호출은 대화 기록에 결과 본문이 남지 않아서 start가 출력한 새 계획 번호를 세션 기록에서 읽는다. Code Mode 코드 안에서 hook이 막은 호출은 결과가 "Permission denied for"로 시작한다 |
+| guard (PreToolUse) | code 파일이 코드 상태인 계획의 files_section 절에 없는데 고칠 때(pre-commit과 같은 기준). 코드 상태인 계획이 모두 edit = "tests" 상태인데 테스트가 아닌 code 파일을 고칠 때. 상태 파일, .git/, 구조 파일(config.toml, history, gatekit, parts, local.toml, parts.lock)과 git hook을 직접 쓸 때. 구조 파일이나 그 파일이 든 폴더(.gate/gatekit, .gate)가 나오는 셸 명령이 쓰기, 복사, 이동, 삭제 명령이나 인터프리터를 쓸 때(gate 명령, 읽기 명령, 색인에서만 지우는 `git rm --cached`만 이은 명령은 통과). 상태를 gate 명령과 읽기 명령 말고 다른 방법으로 다룰 때. glob으로 쓴 경로는 저장소에서 펼쳐 상태 파일과 구조 파일을 찾는다. adopt의 승인 문장, incident와 delegate의 --quote 문장이 이번 턴 사용자 입력에 없을 때(다른 명령과 이어도 본다). next와 back의 --approved 문장이 이번 턴 사용자 입력에도 없고 기한 안의 위임 문장도 아닐 때. check-proposal을 돌리는데 제안서 "사용자 결정" 절의 인용이 이 세션 사용자 입력에 없을 때. 부품의 `[[guard]]` pattern에 맞는 명령일 때. hook을 우회할 때. [remote]가 있으면 커밋하지 않은 코드나 gate run 기록 없이 ssh로 작업을 띄우거나 코드를 올릴 때, ssh로 저장소 code 파일을 그 자리에서 돌리는데 gate run 기록이 있는 실행 상태나 exec_states 상태인 계획이 없고 sample_states 상태의 표본 경로 명령도 아닐 때 |
+| stop (Stop) | 이 세션이 고친 코드, 하네스, 상태 파일에 커밋하지 않은 변경이 있을 때(.gitignore에 넣은 파일은 보지 않는다). 이번 턴에 고친 문서는 알리기만 한다. 이번 턴에 서버 작업을 띄웠거나 ssh로 저장소 코드를 run_in_background로 돌렸는데 답에 남은 시간과 끝나는 시각이 없을 때(PreToolUse hook이 막아 돌지 않은 명령은 세지 않는다). 이번 턴에 다룬 계획이 stop_states에 머물 때(진입 상한에 걸려 사용자 답을 기다리는 계획과 hold한 계획은 빼고). 일반 질문이나 부가 작업 턴은 앞 턴의 계획 상태로 막지 않는다. 5번 연속 막으면 통과시킨다. 고친 파일, 다룬 계획, 띄운 명령은 대화 기록의 도구 호출과 record(PostToolUse) hook이 남긴 세션 기록에서 함께 모은다. Code Mode 코드 안의 호출은 대화 기록에 결과 본문이 남지 않아서 start가 출력한 새 계획 번호를 세션 기록에서 읽는다. Code Mode 코드 안에서 hook이 막은 호출은 결과가 "Permission denied for"로 시작한다 |
 | pre-commit | 커밋할 코드 파일이 코드 상태인 계획의 files_section 절에 없을 때. 그 파일을 적은 계획이 edit = "tests" 상태인데 테스트 파일이 아닐 때. 그 파일을 적은 계획이 종류의 limit을 벗어났을 때 |
 | commit-msg | 하네스 파일과 다른 파일이 한 커밋에 섞일 때. 하네스 커밋의 메시지가 `harness:`로 시작하지 않을 때 |
 

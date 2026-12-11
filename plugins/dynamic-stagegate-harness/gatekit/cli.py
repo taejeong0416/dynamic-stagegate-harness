@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 from . import evolve, records, score
@@ -24,6 +25,7 @@ def with_state():
 def enter(p, state, note=""):
     p["state"] = state
     p.pop("hold", None)
+    p.pop("cap_wait", None)
     if "run" in p:  # 실행 기록은 그 방문에만 쓴다. 남겨 두면 status가 지난 시각을 보이고 다시 들어온 실행 상태가 기록 없이 열렸다
         p.setdefault("runs", []).append(p.pop("run"))
     p.setdefault("visits", {})[state] = p.get("visits", {}).get(state, 0) + 1
@@ -149,10 +151,8 @@ def cmd_next(a, flow):
         p.setdefault("passed", {})[state] = snapshot(s)
     p.setdefault("first_passed", {}).setdefault(state, head())  # back으로 지우지 않는다. test_edits가 쓴다
     nxt, _ = next_state(cfg_for(p), p, s, state)
-    cap = cfg_for(p)["project"]["max_visits"]
-    if nxt != "DONE" and p.get("visits", {}).get(nxt, 0) >= cap:
-        save(flow)
-        sys.exit(f"{pid}가 {nxt}에 {cap}번 들어왔다. 사용자에게 방향을 묻고, 그만두면 abandon한다")
+    if nxt != "DONE":
+        over_cap(a, flow, pid, p, nxt)
     nxt, skipped = advance(p, s, state, "next")
     if nxt == "DONE":
         closed(flow)
@@ -165,6 +165,62 @@ def cmd_next(a, flow):
             print(f"  계획 색인 {records.REC['index']}에 행을 더했다. {with_state()}커밋한다")
     else:
         show_todo(pid, p)
+
+
+def over_cap(a, flow, pid, p, state):
+    """state 진입이 같은 상태 진입 상한에 걸리면 사용자 승인 문장(--approved, guard가 이번 턴 입력이나 기한 안의 위임 문장인지
+    확인)으로 그 상태만 한 번 더 열고, 승인이 없으면 답을 기다린다고 남기고 멈춘다. 기다리는 동안 stop hook은 이 계획으로 막지 않는다"""
+    cap = cfg_for(p)["project"]["max_visits"] + p.get("extra_visits", {}).get(state, 0)
+    if p.get("visits", {}).get(state, 0) < cap:
+        return
+    quote = " ".join((a.approved or "").split())
+    if quote:
+        p.setdefault("extra_visits", {})[state] = p.get("extra_visits", {}).get(state, 0) + 1
+        p.setdefault("approvals", []).append([state, now(), quote])
+        return
+    p["cap_wait"] = {"state": state, "at": now()}
+    save(flow)
+    sys.exit(f"{pid}가 {state}에 {cap}번 들어왔다. 사용자에게 방향을 묻는다. 계속하기로 하면 같은 명령에 --approved \"<사용자가 "
+             "이번 턴에 쓴 문장>\"을 붙여 다시 실행해 그 상태만 한 번 더 열고, 고칠 때마다 같은 자리에서 막히는 구조 문제면 "
+             "evolve skill로 제안서를 쓰고, 그만두면 abandon한다")
+
+
+def cmd_delegate(a, flow):
+    """사용자가 남은 기간의 판단을 맡긴 문장. 기한까지 진입 상한의 --approved에 이 문장을 쓸 수 있다(guard가 기록할 때
+    이번 턴 입력에 있는지 본다)"""
+    q = " ".join(a.quote.split())
+    try:
+        date.fromisoformat(a.until)
+    except ValueError:
+        sys.exit("--until은 YYYY-MM-DD다")
+    if len(q) < 4:
+        sys.exit("--quote에 사용자가 이번 턴에 판단을 맡긴 문장을 그대로 넣는다")
+    flow["delegate"] = {"quote": q, "until": a.until, "at": now()}
+    save(flow)
+    print(f"위임 문장 \"{q}\"을 {a.until}까지 진입 상한 승인에 쓸 수 있다")
+
+
+def cmd_mute(a, flow):
+    """사용자와 정한 결정으로 단계 전환 검토(stage)나 기록 정리 권장(records)을 기한까지 띄우지 않는다"""
+    try:
+        date.fromisoformat(a.until)
+    except ValueError:
+        sys.exit("--until은 YYYY-MM-DD다")
+    need_decision(a.decision)
+    flow.setdefault("mute", {})[a.what] = {"until": a.until, "decision": a.decision.strip(), "at": now()}
+    save(flow)
+    name = {"stage": "단계 전환 검토", "records": "기록 정리 권장"}[a.what]
+    print(f"{name}를 {a.until}까지 띄우지 않는다(결정: {a.decision.strip()})")
+
+
+def need_decision(title):
+    """결정 문서에 제목이 정확히 title인 항목이 있어야 한다. 사용자와 정한 결정을 먼저 쓰게 한다"""
+    if not P["decisions_file"]:
+        return
+    title = title.strip()
+    text = (ROOT / P["decisions_file"]).read_text(encoding="utf-8") if (ROOT / P["decisions_file"]).exists() else ""
+    if len(title) < 5 or title not in [m.group(1).strip() for m in re.finditer(r"^## (.+)$", text, re.M)]:
+        sys.exit(f"{P['decisions_file']}에 제목이 정확히 '{title}'인 항목이 없다. 사용자와 정한 결정을 먼저 쓴다")
 
 
 def review_cap_text(pid, state, fails):
@@ -217,9 +273,7 @@ def cmd_back(a, flow):
         where = f"{', '.join(allowed)}로만 돌아갈 수 있다" if allowed else "돌아갈 수 없다"
         sys.exit(f"{p['kind']}의 {p['state']}에서는 {where}(config.toml의 back). 다른 경로가 필요하면 구조 변경 "
                  "제안서를 쓴다")
-    cap = cfg_for(p)["project"]["max_visits"]
-    if p.get("visits", {}).get(a.state, 0) >= cap:
-        sys.exit(f"{a.pid}가 {a.state}에 {cap}번 들어왔다. 사용자에게 방향을 묻고, 그만두면 abandon한다")
+    over_cap(a, flow, a.pid, p, a.state)
     if results_seen(p):  # gate run 없이 돌린 결과도 이미 나왔으면 고정한다
         freeze(p)
     inc = score.add_incident(flow, a.defect, a.why, plan=a.pid, state=p["state"], source="back")
@@ -293,11 +347,7 @@ def cmd_stage(a, flow):
     ns = [st["n"] for st in CFG["stages"]]
     if a.n not in ns:
         sys.exit(f"단계는 {', '.join(map(str, ns))} 중 하나다")
-    if P["decisions_file"]:
-        title = a.decision.strip()
-        text = (ROOT / P["decisions_file"]).read_text(encoding="utf-8")
-        if len(title) < 5 or title not in [m.group(1).strip() for m in re.finditer(r"^## (.+)$", text, re.M)]:
-            sys.exit(f"{P['decisions_file']}에 제목이 정확히 '{title}'인 항목이 없다. 사용자와 정한 결정을 먼저 쓴다")
+    need_decision(a.decision)
     print(f"{flow.get('stage')}단계 → {a.n}단계")
     flow["stage"] = a.n
     flow.setdefault("stage_history", []).append([a.n, now(), a.decision, time.time()])
@@ -484,12 +534,14 @@ def main(argv=None):
     n = sub.add_parser("next")
     n.add_argument("pid")
     n.add_argument("--review", action="store_true")
+    n.add_argument("--approved", default="", help="같은 상태 진입 상한을 넘겨 계속하라는 이번 턴 사용자 문장이나 위임 문장")
     b = sub.add_parser("back")
     b.add_argument("pid")
     b.add_argument("state")
     b.add_argument("--why", required=True)
     b.add_argument("--defect", required=True, choices=list(score.DEFECTS),
                    help="되돌아가는 원인의 분류: " + ", ".join(f"{k}({v})" for k, v in score.DEFECTS.items()))
+    b.add_argument("--approved", default="", help="같은 상태 진입 상한을 넘겨 계속하라는 이번 턴 사용자 문장이나 위임 문장")
     inc = sub.add_parser("incident")
     inc.add_argument("--defect", required=True, choices=list(score.DEFECTS))
     inc.add_argument("--note", required=True)
@@ -507,6 +559,13 @@ def main(argv=None):
     h = sub.add_parser("hold")
     h.add_argument("pid")
     h.add_argument("--quote", required=True)
+    dg = sub.add_parser("delegate")
+    dg.add_argument("--quote", required=True)
+    dg.add_argument("--until", required=True, help="YYYY-MM-DD, 그날까지")
+    mu = sub.add_parser("mute")
+    mu.add_argument("what", choices=["stage", "records"])
+    mu.add_argument("--until", required=True, help="YYYY-MM-DD, 그날까지")
+    mu.add_argument("--decision", required=True, help="결정 문서에서 이 알림을 끄기로 한 항목의 제목")
     g = sub.add_parser("stage")
     g.add_argument("n", type=int)
     g.add_argument("--decision", required=True)
@@ -534,7 +593,7 @@ def main(argv=None):
             "hold": cmd_hold, "stage": cmd_stage, "status": cmd_status, "git-pre-commit": cmd_pre_commit,
             "git-commit-msg": cmd_commit_msg, "lint": cmd_lint, "describe": cmd_describe, "diagnose": cmd_diagnose,
             "check-proposal": cmd_check_proposal, "adopt": cmd_adopt, "parts": cmd_parts, "propose": cmd_propose, "incident": cmd_incident,
-            "records": cmd_records}
+            "records": cmd_records, "delegate": cmd_delegate, "mute": cmd_mute}
     if a.cmd in ("status", "git-pre-commit", "git-commit-msg", "lint", "describe", "parts", "records"):
         cmds[a.cmd](a, load())
         return
