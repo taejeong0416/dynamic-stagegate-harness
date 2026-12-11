@@ -38,7 +38,7 @@ HOOK_OFF = re.compile(r"--no-verify\b|\bgit\b[^;&|\n]*\bcommit\b[^;&|\n]*\s-[a-z
 MSG_ARG = re.compile(r"(\s(?:-[a-zA-Z]*m|--message)(?:\s+|=))(?:\"[^\"]*\"|'[^']*')")
 INCIDENT = re.compile(r"\bincident\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
 APPROVED = re.compile(r"\.gate/gate\.py\s+(?:next|back)\b[^;&|\n]*?--approved\s+(?:\"([^\"]*)\"|'([^']*)')")
-DELEGATE = re.compile(r"\.gate/gate\.py\s+delegate\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
+DELEGATE = re.compile(r"\.gate/gate\.py\s+(delegate|feedback)\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
 ADOPT = re.compile(r"\badopt\s+(\S+)\s+--approved\s+(?:\"([^\"]*)\"|'([^']*)')")
 SHELL_WRITE = re.compile(r"(>>?|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|Set-Content|Out-File|Add-Content|Copy-Item|Move-Item)"
                          r"[^\n|;&]*?([\w.][\w./-]*\.\w+)")
@@ -238,11 +238,11 @@ def guard(inp):
         if not quote or (quote not in prompt and not delegated(load(), quote)):
             deny("--approved의 문장이 이번 턴 사용자 입력에 없고 기한 안의 위임 문장(gate delegate)도 아니다. 사용자에게 계속할지 "
                  "묻고 그 답을 그대로 넣는다.")
-    for m in DELEGATE.finditer(cmd):  # 위임 문장은 사용자가 이번 턴에 쓴 문장이어야 한다
-        quote = " ".join((m.group(1) or m.group(2) or "").split())
+    for m in DELEGATE.finditer(cmd):  # 위임 문장과 피드백은 사용자가 이번 턴에 쓴 문장이어야 한다
+        quote = " ".join((m.group(2) or m.group(3) or "").split())
         prompt = read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
         if not quote or quote not in prompt:
-            deny("delegate --quote의 문장이 이번 턴 사용자 입력에 없다. 사용자가 판단을 맡긴 문장을 그대로 넣는다.")
+            deny(f"{m.group(1)} --quote의 문장이 이번 턴 사용자 입력에 없다. 사용자가 쓴 문장을 그대로 넣는다.")
     m = INCIDENT.search(cmd) if re.search(r"\.gate/gate\.py\s+incident\b", cmd) else None
     if m:  # 사용자가 지적한 사고는 그 문장이 이번 턴 입력에 있어야 한다
         quote = " ".join((m.group(1) or m.group(2) or "").split())

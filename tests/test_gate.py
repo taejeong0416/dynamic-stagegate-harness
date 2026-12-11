@@ -720,6 +720,25 @@ class RecordTest(Repo):
         self.assertEqual(ask("누수가 있었어").strip(), "")
         self.assertIn("이번 턴 사용자 입력에 없다", ask("전부 틀렸어"))
 
+    def test_사용자_피드백은_이번_턴_문장만_남고_같은_대상에_쌓이면_초안을_낸다(self):
+        log = self.root / "t.jsonl"
+        log.write_text(json.dumps({"type": "user", "message": {"content": "IDEATE 축 일곱 개는 너무 많아"}}) + "\n",
+                       encoding="utf-8")
+        cmd = 'python -X utf8 .gate/gate.py feedback --kind correction --target feature --quote "{}"'
+        ask = lambda q: run([*PY, str(PLUGIN / "hooks" / "run.py"), "guard"], self.root,
+                            json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd.format(q)},
+                                        "transcript_path": str(log)}), ENV | {"CLAUDE_PROJECT_DIR": str(self.root)}).stdout
+        self.assertEqual(ask("축 일곱 개는 너무 많아").strip(), "")
+        self.assertIn("feedback --quote의 문장이 이번 턴 사용자 입력에 없다", ask("축을 줄여"))
+        self.gate("start", "--kind", "chore", "--title", "c")
+        self.assertIn("피드백 F001(correction, feature)", self.gate("feedback", "--kind", "correction", "--target", "feature",
+                                                                   "--quote", "축이 너무 많아", "--plan", "P001").stdout)
+        self.assertNotIn("- 사용자 피드백:", self.gate("diagnose").stdout)
+        self.gate("feedback", "--kind", "reject", "--target", "feature", "--quote", "그 제안은 안 받아")
+        diag = self.gate("diagnose").stdout
+        self.assertIn("| F002 | reject | feature |  |", diag)
+        self.assertIn("- 사용자 피드백: feature에 사용자의 정정이나 거절이 2번 쌓였다(correction, reject, F001, F002)", diag)
+
     def test_막힌_뒤_구조가_그대로인_채_통과하면_고쳐서_통과고_부품별로_모인다(self):
         self.gate("start", "--kind", "chore", "--title", "c", "--with", "quick")
         self.assertEqual(self.gate("next", "P001").returncode, 1)

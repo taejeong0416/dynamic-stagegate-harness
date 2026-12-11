@@ -135,6 +135,7 @@ def drafts(flow):
     parts = used_parts()
     incidents = flow.get("incidents", [])
     out = []
+    out += feedback_drafts(flow)
     covered = {d for p in parts for d in p.get("covers", [])}
     by_defect = {}
     for inc in incidents:
@@ -162,6 +163,20 @@ def drafts(flow):
         if p.get("origin") == "project" and row["true"] >= rule("gate_promote_true"):
             out.append(f"올리기: project 부품 {p['name']}가 고쳐서 통과 {row['true']}번을 냈다. 프로젝트 고유의 경로와 이름을 "
                        "설정으로 뺄 수 있으면 라이브러리로 올리자고 사용자에게 제안한다")
+    return out
+
+
+def feedback_drafts(flow):
+    """같은 대상에 서로 다른 계획이나 날짜의 사용자 피드백이 기준 수 이상 쌓이면 낸다"""
+    by = {}
+    for f in flow.get("feedback", []):
+        by.setdefault(f["target"], []).append(f)
+    out = []
+    for target, fs in sorted(by.items()):
+        if len({(f["plan"], f["at"][:10]) for f in fs}) >= rule("gate_new_plans"):
+            kinds = ", ".join(sorted({f["kind"] for f in fs}))
+            out.append(f"사용자 피드백: {target}에 사용자의 정정이나 거절이 {len(fs)}번 쌓였다({kinds}, "
+                       f"{', '.join(f['id'] for f in fs)}). 문장을 읽고 그 동작을 바꾸는 제안서를 쓴다")
     return out
 
 
@@ -207,6 +222,14 @@ def report(flow):
         lines += ["| 사고 | 분류 | 계획 | 드러난 상태 | 출처 | 내용 |", "|---|---|---|---|---|---|"]
         lines += [f"| {i['id']} | {i['defect']} | {i['plan']} | {i['state']} | {i['source']} | {i['note'][:80].replace('|', '/')} |"
                   for i in incidents[-30:]]
+    else:
+        lines.append("없음")
+    lines += ["", "## 사용자 피드백", ""]
+    fb = flow.get("feedback", [])
+    if fb:
+        lines += ["| 피드백 | 종류 | 대상 | 계획 | 날짜 | 문장 |", "|---|---|---|---|---|---|"]
+        lines += [f"| {f['id']} | {f['kind']} | {f['target']} | {f['plan']} | {f['at'][:10]} | {f['quote'][:80].replace('|', '/')} |"
+                  for f in fb[-30:]]
     else:
         lines.append("없음")
     lines += ["", "## 부품 성적", "", "| 부품 | 막은 횟수 | 고쳐서 통과 | 오탐 | 미판정 | 관찰(막았을 횟수) | 새어 나간 결함 | 검토 호출 | "

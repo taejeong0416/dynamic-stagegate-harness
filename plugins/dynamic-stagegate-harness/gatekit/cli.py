@@ -334,6 +334,22 @@ def cmd_incident(a, flow):
     print(f"사고 {inc['id']}({a.defect})를 남겼다. diagnose의 부품 성적과 제안 초안에 쓰인다")
 
 
+def cmd_feedback(a, flow):
+    """사용자가 하네스의 동작을 고치라고 하거나(correction) 하네스가 낸 제안, 막힘을 거절한(reject) 문장. diagnose가 대상별로
+    모아 제안 초안을 내고, evolve는 제안서를 쓰기 전에 읽는다(guard가 기록할 때 이번 턴 입력에 있는지 본다)"""
+    q = " ".join(a.quote.split())
+    if len(q) < 4:
+        sys.exit("--quote에 사용자가 이번 턴에 쓴 문장을 그대로 넣는다")
+    if a.plan and a.plan not in records.all_plans(flow):
+        sys.exit(f"{a.plan}가 없다")
+    items = flow.setdefault("feedback", [])
+    rec = {"id": f"F{len(items) + 1:03d}", "at": now(), "kind": a.kind, "target": a.target, "quote": q,
+           "plan": a.plan or "", "note": " ".join((a.note or "").split())[:300]}
+    items.append(rec)
+    save(flow)
+    print(f"피드백 {rec['id']}({a.kind}, {a.target})를 남겼다. diagnose가 대상별로 모으고 evolve가 제안서를 쓰기 전에 읽는다")
+
+
 def cmd_records(a, flow):
     print("\n".join(records.report(flow)))
 
@@ -555,6 +571,13 @@ def main(argv=None):
     inc.add_argument("--plan")
     inc.add_argument("--state", help="결함이 드러난 상태")
     inc.add_argument("--quote", help="사용자가 이번 턴에 결함을 지적한 문장")
+    fb = sub.add_parser("feedback")
+    fb.add_argument("--kind", required=True, choices=["correction", "reject"],
+                    help="correction: 하네스 동작을 고치라는 말, reject: 하네스가 낸 제안이나 막힘을 거절한 말")
+    fb.add_argument("--target", required=True, help="부품 이름, 상태, 검사 이름, 제안서 번호(H001) 가운데 하나")
+    fb.add_argument("--quote", required=True, help="사용자가 이번 턴에 쓴 문장")
+    fb.add_argument("--plan", help="그때 다루던 계획")
+    fb.add_argument("--note")
     sub.add_parser("records")
     r = sub.add_parser("run")
     r.add_argument("pid")
@@ -601,7 +624,7 @@ def main(argv=None):
             "hold": cmd_hold, "stage": cmd_stage, "status": cmd_status, "git-pre-commit": cmd_pre_commit,
             "git-commit-msg": cmd_commit_msg, "lint": cmd_lint, "describe": cmd_describe, "diagnose": cmd_diagnose,
             "check-proposal": cmd_check_proposal, "adopt": cmd_adopt, "parts": cmd_parts, "propose": cmd_propose, "incident": cmd_incident,
-            "records": cmd_records, "delegate": cmd_delegate, "mute": cmd_mute}
+            "records": cmd_records, "delegate": cmd_delegate, "mute": cmd_mute, "feedback": cmd_feedback}
     if a.cmd in ("status", "git-pre-commit", "git-commit-msg", "lint", "describe", "parts", "records"):
         cmds[a.cmd](a, load())
         return
