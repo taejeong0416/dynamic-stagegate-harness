@@ -188,7 +188,7 @@ class InstallTest(Repo):
         self.assertNotIn("조건이 맞는다", out)
         self.edit(".gate/local.toml", ('work = "service"', 'work = "agent"\ntests = "yes"'))
         out = self.gate("parts").stdout
-        self.assertIn("- feature v2 (library): 기능 경로(feature, refactor). 명세, 계획, 구현, 테스트, 기록으로 간다 "
+        self.assertIn("- feature v3 (library): 기능 경로(feature, refactor). 명세, 계획, 구현, 테스트, 기록으로 간다 "
                       "[조건이 거짓이 됐다(답 work = service, 아님(답 solo = yes)). 제거 제안서를 검토한다]", out)
         self.assertIn("(조건: 답 work = agent) [조건이 맞는다. 추가 제안서를 검토한다]", out)
 

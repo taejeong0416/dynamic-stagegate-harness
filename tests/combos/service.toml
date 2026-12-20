@@ -224,6 +224,7 @@ todo = [
   "\"변경 파일\" 표에 고칠 파일과 바꿀 내용을 쓴다. 테스트 파일도 쓴다.",
   "\"테스트 계획\"에 새로 쓸 테스트만 돌리는 명령(새 테스트 명령), 전체 테스트 명령, 확인할 동작(수용 기준이나 refactor가 보존할 동작)을 쓴다.",
   "\"위험\" 절에 깨질 수 있는 곳을 쓴다.",
+  "\"수용 기준\"에 빠지거나 확인할 수 없는 기준이 있으면 SPEC으로 돌아가지 않고 여기서 고친다. 요구사항이 바뀌면 SPEC으로 돌아간다.",
   "next P### --review로 검토자를 부른다.",
 ]
 checks = [
@@ -232,7 +233,7 @@ checks = [
   {check = "filled", section = "테스트 계획", items = ["확인할 동작"], part = "feature"},
   {check = "filled", section = "테스트 계획", items = ["새 테스트 명령"], only = ["feature"], part = "feature"},
 ]
-review = "{plan}의 계획을 검토한다. 계획 파일이 가리키는 코드와 테스트를 읽는다. 다음을 찾는다. (1) 요구사항이나 목표 중 '변경 파일' 표가 다루지 않는 것 (2) 수용 기준이나 보존할 동작 중 '테스트 계획'이 확인하지 않는 것 (3) 기존 구조와 어긋나는 설계 (4) '위험'에 빠진 영향 범위. FAIL로 낼 것은 고치지 않으면 구현이 틀리거나 통과 여부를 가릴 수 없게 되는 것뿐이다. 세부 경계 사례는 테스트와 코드 diff 검토에서 보므로 여기서 요구하지 않는다."
+review = "{plan}의 계획을 검토한다. 계획 파일이 가리키는 코드와 테스트를 읽는다. 다음을 찾는다. (1) 요구사항이나 목표 중 '변경 파일' 표가 다루지 않는 것과 요구사항에 있는데 수용 기준이 없는 동작 (2) 수용 기준이나 보존할 동작 중 '테스트 계획'이 확인하지 않는 것 (3) 기존 구조와 어긋나는 설계 (4) '위험'에 빠진 영향 범위. FAIL로 낼 것은 고치지 않으면 구현이 틀리거나 통과 여부를 가릴 수 없게 되는 것뿐이다. 세부 경계 사례는 테스트와 코드 diff 검토에서 보므로 여기서 요구하지 않는다."
 review_model = "sonnet"
 review_part = "feature"
 roles = ["plan"]
@@ -258,7 +259,8 @@ checks = [
   {check = "unchanged", state = "TESTFIRST", section = "테스트 계획", items = ["새 테스트 명령"], only = ["feature"], part = "test-first"},
   {check = "clean", part = "feature"},
   {check = "test_edits", section = "테스트 수정", only = ["refactor"], part = "feature"},
-  {check = "unchanged", state = "SPEC", only = ["feature"], part = "feature"},
+  {check = "unchanged", state = "SPEC", sections = ["요구사항", "범위 밖", "가정"], only = ["feature"], part = "feature"},
+  {check = "unchanged", state = "PLAN", sections = ["수용 기준"], only = ["feature"], part = "feature"},
   {check = "command", section = "테스트 계획", item = "새 테스트 명령", only = ["feature"], part = "feature"},
   {check = "command", use = "test", section = "테스트 계획", item = "테스트 명령", part = "feature"},
   {check = "table", section = "테스트 결과", part = "feature"},
