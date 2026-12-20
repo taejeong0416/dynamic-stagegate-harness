@@ -15,7 +15,7 @@ import shutil
 import subprocess
 
 from .core import (CFG, CLOSED, GATE_DIR, P, ROOT, bullets, body, cfg_for, changed_since, dirty_code, filled, first, git, git_path,
-                   is_code, is_test, new_numbers, now, num_value, plan_files, plan_hash, plan_text, result_paths, result_status,
+                   is_code, is_test, new_numbers, now, num_value, plan_files, plan_globs, plan_hash, plan_text, result_paths, result_status,
                    sections, snapshot, tables)
 
 CHECKS = {}
@@ -70,8 +70,12 @@ def covers(ctx, spec):
 
 @check
 def files_listed(ctx, spec):
-    """계획이 고칠 코드 파일을 적었다"""
-    return [] if plan_files(ctx["s"], ctx["cfg"]) else [f"'{ctx['cfg']['project']['files_section']}' 절에 config의 code 패턴에 맞는 파일이 없다"]
+    """계획이 고칠 코드 파일을 하나씩 적었다"""
+    where = f"'{ctx['cfg']['project']['files_section']}' 절"
+    globs = plan_globs(ctx["s"], ctx["cfg"])
+    if globs:
+        return [f"{where}에 *로 묶어 적은 경로가 있다: {', '.join(globs)}. 편집과 커밋은 적은 파일만 열리므로 파일마다 한 행씩 적는다"]
+    return [] if plan_files(ctx["s"], ctx["cfg"]) else [f"{where}에 config의 code 패턴에 맞는 파일이 없다"]
 
 
 @check

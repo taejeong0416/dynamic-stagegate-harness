@@ -371,6 +371,12 @@ class FlowTest(Repo):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("src/other.py", r.stdout + r.stderr)
 
+    def test_변경_파일_표에_별표로_묶은_경로가_있으면_넘기지_않는다(self):
+        self.gate("start", "--kind", "chore", "--title", "t")
+        self.fill_chore("P001")
+        self.edit("plans/P001.md", ("| src/a.py | 새 파일 |", "| src/a.py | 새 파일 |\n| `src/img/*` | 지움 |\n| docs/* | 문서 |"))
+        self.assertIn("*로 묶어 적은 경로가 있다: src/img/*. ", self.gate("next", "P001").stdout)
+
     def test_commit_msg는_하네스_커밋을_따로_두게_한다(self):
         self.write(".gate/GATE.md", "x\n")
         self.git("add", ".gate/GATE.md")
@@ -694,6 +700,17 @@ class RecordTest(Repo):
         diag = self.gate("diagnose").stdout
         self.assertIn("보관한 계획 1개", diag)
         self.assertIn("| chore | RECORD | 4 |", diag)
+
+    def test_상태_기록이_없는_저장소에서도_계획_파일을_덮어쓰지_않고_색인의_행을_지우지_않는다(self):
+        self.chore(1, "첫째")
+        self.chore(2)
+        plan = (self.root / "plans" / "P002.md").read_text(encoding="utf-8")
+        (self.root / ".gate" / "state.json").unlink()  # 상태 파일을 추적하지 않는 저장소를 새로 받은 상황
+        self.chore(3)
+        self.assertEqual((self.root / "plans" / "P002.md").read_text(encoding="utf-8"), plan)
+        index = (self.root / "plans" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertEqual([x[2:6] for x in index.splitlines() if x.startswith("| P")], ["P001", "P002", "P003"])
+        self.assertIn("| 첫째 |", index)
 
     def test_back은_결함_분류를_받아_사고로_남기고_잡는_부품이_없으면_생성을_제안한다(self):
         for n in (1, 2):

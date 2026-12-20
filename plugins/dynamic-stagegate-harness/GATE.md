@@ -110,7 +110,7 @@ parts.lock에는 부품마다 버전, 출처, 파일 해시(hash), 라이브러�
 | events_keep | 막힌 기록에 남겨 둘 줄 수. 넘으면 diagnose가 오래된 줄을 scorecard.json으로 접는다 | 500 |
 | cleanup_every | 마지막 정리 뒤 이만큼 계획이 닫히면 정리를 권한다 | 10 |
 
-계획 파일은 닫혀도 자리를 바꾸지 않고, 색인에 계획마다 한 줄(번호, 제목, 종류, 결과, 닫은 날, index_items의 값)이 남는다. 보관 파일로 옮긴 계획도 `start --from`, `diagnose`, 재생에서 그대로 쓰인다. state-archive.jsonl과 scorecard.json은 gate 명령만 쓴다.
+계획 파일은 닫혀도 자리를 바꾸지 않고, 색인에 계획마다 한 줄(번호, 제목, 종류, 결과, 닫은 날, index_items의 값)이 남는다. 상태 기록에 없는 계획의 색인 행은 지우지 않고, 새 계획 번호는 상태 기록과 plans 폴더의 파일 가운데 가장 큰 번호의 다음이다. 보관 파일로 옮긴 계획도 `start --from`, `diagnose`, 재생에서 그대로 쓰인다. state-archive.jsonl과 scorecard.json은 gate 명령만 쓴다.
 
 검사가 읽어야 하는 사실은 현재 상태 문서 머리의 필드에 둔다. 문서 첫 줄을 `---`로 시작하고 다음 `---`까지 `이름: 값` 줄을 쓴다. SessionStart는 이 필드를 한 줄로 넣는다.
 

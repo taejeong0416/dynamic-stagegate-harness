@@ -60,20 +60,26 @@ def settle(flow):
 
 
 def write_index(flow):
-    """닫힌 계획마다 한 줄. 계획 파일 경로는 바꾸지 않는다"""
+    """닫힌 계획마다 한 줄. 계획 파일 경로는 바꾸지 않는다. 상태 기록에 없는 계획(다른 컴퓨터에서 닫은 계획)의 행은 그대로 둔다"""
     if not REC["index"]:
         return
     items = [tuple(x.strip() for x in s.split(":", 1)) for s in REC["index_items"]]
     rows = ["# 계획 색인", "", "| 계획 | 제목 | 종류 | 결과 | 닫은 때 | " + " | ".join(i for _, i in items) + (" |" if items else ""),
             "|---|---|---|---|---|" + "---|" * len(items)]
-    for pid, p in sorted(all_plans(flow).items()):
+    plans, lines = all_plans(flow), {}
+    for line in read(REC["index"]).splitlines():
+        m = re.match(rf"\| ({re.escape(P['plan_prefix'])}\d+) \|", line)
+        if m and m.group(1) not in plans:
+            lines[m.group(1)] = line
+    for pid, p in plans.items():
         if p["state"] not in CLOSED:
             continue
         f = ROOT / p["plan"]
         s = sections(f.read_text(encoding="utf-8")) if f.exists() else {}
         cells = [bullets(s.get(sec, [])).get(item, "").replace("|", "/") for sec, item in items]
-        rows.append(f"| {pid} | {p['title'].replace('|', '/')} | {p['kind']} | {'끝남' if p['state'] == 'DONE' else '그만둠'} | "
-                    f"{p['entered'][p['state']]['at'][:10]} | " + " | ".join(cells) + (" |" if items else ""))
+        lines[pid] = (f"| {pid} | {p['title'].replace('|', '/')} | {p['kind']} | {'끝남' if p['state'] == 'DONE' else '그만둠'} | "
+                      f"{p['entered'][p['state']]['at'][:10]} | " + " | ".join(cells) + (" |" if items else ""))
+    rows += [line for _, line in sorted(lines.items())]
     out = ROOT / REC["index"]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")

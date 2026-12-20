@@ -59,6 +59,8 @@ argument-hint: "[update]"
    /.gate/gate.py
    /.gate/GATE.md
    /.gate/state.json
+   /.gate/state-archive.jsonl
+   /.gate/scorecard.json
    ```
 5. 승인받으면 `--dry-run`을 빼고 다시 돌린다.
 6. 하네스 파일만 먼저 커밋한다. `git add .gate .githooks`, `git reset .gate/state.json`, `git commit -m "harness: stagegate 하네스 설치"`. 상태 파일을 추적하면 따로 커밋하고, 설치 스크립트가 출력하는 순서를 따른다.
@@ -111,4 +113,4 @@ python -X utf8 "${CLAUDE_PLUGIN_ROOT}/scripts/install.py" --update --target "<�
 
 출력된 명령으로 하네스 커밋을 남기는데, 엔진 복사본을 추적하지 않으면 커밋할 것이 없다고 나온다. `python -X utf8 .gate/gate.py lint`가 통과하는지도 본다. `python -X utf8 .gate/gate.py parts`에 "라이브러리에 v2가 있다"처럼 새 버전이 나온 부품은 사용자에게 알리고, 받으려면 evolve skill의 제안서로 그 부품 폴더를 라이브러리 것으로 바꾼다. 진행 중인 계획이 있으면 update가 경고를 출력한다. 그 계획은 구조 버전은 그대로 쓰지만 바뀐 엔진의 검사를 받으므로 사용자에게 알린다. `statusline.py --check`로 statusline이 켜져 있는지 보고, 켜져 있으면 `--install`을 다시 돌려 설정 폴더의 사본을 새 버전으로 바꾼다.
 
-엔진 복사본과 상태 파일을 이미 추적하는 프로젝트가 추적을 끊으려면, 설치 절 4번의 줄을 `.gitignore`에 더하고 `git rm -r --cached .gate/gatekit .gate/library .gate/gate.py .gate/GATE.md`를 `harness:` 커밋으로, `git rm --cached .gate/state.json`을 일반 커밋으로 남긴다. guard는 색인에서만 지우는 `git rm --cached`를 막지 않는다.
+엔진 복사본과 상태 파일을 이미 추적하는 프로젝트가 추적을 끊으려면, 설치 절 4번의 줄을 `.gitignore`에 더하고 `git rm -r --cached .gate/gatekit .gate/library .gate/gate.py .gate/GATE.md`를 `harness:` 커밋으로, `git rm --cached --ignore-unmatch .gate/state.json .gate/state-archive.jsonl .gate/scorecard.json`을 일반 커밋으로 남긴다. guard는 색인에서만 지우는 `git rm --cached`를 막지 않는다.

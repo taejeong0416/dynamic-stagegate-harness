@@ -244,6 +244,11 @@ def tracked(path):
     return bool(git("ls-files", "--", path).strip())
 
 
+def ignored(path):
+    """.gitignore에 걸리는 파일인가. 아직 추적하지 않는 새 파일도 가린다"""
+    return bool(git("check-ignore", "--", path).strip())
+
+
 def changed_since(commit, *paths):
     out = git("diff", "--name-only", f"{commit}..HEAD", "--", *paths)
     return set(out.splitlines())
@@ -484,10 +489,9 @@ def plan_text(p):
 PATH_TOKEN = re.compile(r"[\w.][\w./-]*")
 
 
-def plan_files(s, cfg=None):
-    """계획이 고치겠다고 적은 코드 파일(계획 구조 버전의 files_section 절 경로 중 code 패턴에 맞는 것).
-    표가 있으면 머리 행 이름에 '파일'이 든 첫 칸(없으면 첫 칸)만 본다. 설명 칸이나 조건 칸에 적은 경로를 고칠 파일로 치지
-    않기 위해서다"""
+def files_text(s, cfg=None):
+    """files_section 절에서 고칠 파일을 적은 부분. 표가 있으면 머리 행 이름에 '파일'이 든 첫 칸(없으면 첫 칸)만 본다.
+    설명 칸이나 조건 칸에 적은 경로를 고칠 파일로 치지 않기 위해서다"""
     lines = s.get((cfg or CFG)["project"]["files_section"], [])
     heads = [[c.strip() for c in x.strip().strip("|").split("|")] for i, x in enumerate(lines)
              if x.startswith("|") and (i == 0 or not lines[i - 1].startswith("|"))]
@@ -495,8 +499,17 @@ def plan_files(s, cfg=None):
     for head, t in zip(heads, tables(lines)):
         col = next((i for i, h in enumerate(head) if "파일" in h), 0)
         cells += [r[col] for r in t if len(r) > col]
-    text = "\n".join(cells) if cells else "\n".join(lines)
-    return sorted({t.strip("`") for t in PATH_TOKEN.findall(text.replace("`", " ")) if is_code(t.strip("`"), cfg)})
+    return ("\n".join(cells) if cells else "\n".join(lines)).replace("`", " ")
+
+
+def plan_files(s, cfg=None):
+    """계획이 고치겠다고 적은 코드 파일(계획 구조 버전의 files_section 절 경로 중 code 패턴에 맞는 것)"""
+    return sorted({t for t in PATH_TOKEN.findall(files_text(s, cfg)) if is_code(t, cfg)})
+
+
+def plan_globs(s, cfg=None):
+    """files_section에 *로 묶어 적은 코드 경로. 편집과 커밋은 파일 이름으로만 열려 이 경로로는 열리지 않는다"""
+    return sorted({t for t in re.findall(r"[\w.*][\w.*/-]*", files_text(s, cfg)) if "*" in t and is_code(t, cfg)})
 
 
 # 코드 속 숫자

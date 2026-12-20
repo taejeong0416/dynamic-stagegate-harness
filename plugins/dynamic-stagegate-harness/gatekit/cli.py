@@ -10,7 +10,7 @@ from pathlib import Path
 from . import evolve, records, score
 from .checks import run_checks, stage_checks, stage_due
 from .core import (CFG, CLOSED, ENGINE, P, PLANS, ROOT, Lock, bullets, cfg_for, cond_holds, git, head, is_code_any,
-                   is_harness, is_test, kind_states, tracked,
+                   ignored, is_harness, is_test, kind_states, tracked,
                    load, log_event, next_state, now, parse_config, plan_files, plan_text, result_paths, save, sections, snapshot,
                    state_def, structure_problems, template_text)
 
@@ -104,7 +104,9 @@ def cmd_start(a, flow):
     if not head():
         sys.exit("커밋이 하나도 없다. 설치 파일을 먼저 커밋한다")
     prefix = P["plan_prefix"]
-    nums = [int(k[len(prefix):]) for k in known if k.startswith(prefix) and k[len(prefix):].isdigit()]
+    # 상태 파일을 추적하지 않는 저장소를 새로 받으면 상태 기록 없이 계획 파일만 있다. 그 번호를 다시 쓰면 파일을 덮어쓴다
+    used = set(known) | {f.stem for f in PLANS.glob(f"{prefix}*.md")}
+    nums = [int(k[len(prefix):]) for k in used if k.startswith(prefix) and k[len(prefix):].isdigit()]
     pid = f"{prefix}{max(nums + [0]) + 1:03d}"
     PLANS.mkdir(parents=True, exist_ok=True)
     plan = (PLANS / f"{pid}.md").relative_to(ROOT).as_posix()
@@ -241,7 +243,8 @@ def closed(flow):
     """계획이 닫히면 오래된 닫힌 계획을 보관 파일로 옮기고 색인을 다시 쓴다"""
     moved = records.settle(flow)
     if moved:
-        print(f"닫힌 계획 {', '.join(moved)}를 .gate/state-archive.jsonl로 옮겼다. {with_state()}커밋한다")
+        print(f"닫힌 계획 {', '.join(moved)}를 .gate/state-archive.jsonl로 옮겼다."
+              + ("" if ignored(".gate/state-archive.jsonl") else f" {with_state()}커밋한다"))
 
 
 def freeze(p):
@@ -501,7 +504,8 @@ def cmd_diagnose(a, flow):
     n = score.rotate()
     print(evolve.diagnose(flow))
     if n:
-        print(f"\n막힌 기록 {n}줄을 .gate/scorecard.json으로 접었다. 하네스 커밋과 따로 커밋한다")
+        print(f"\n막힌 기록 {n}줄을 .gate/scorecard.json으로 접었다."
+              + ("" if ignored(".gate/scorecard.json") else " 하네스 커밋과 따로 커밋한다"))
     why = evolve.review_due(flow)
     if why:
         print("\n하네스 점검을 권하는 이유: " + "; ".join(why))
