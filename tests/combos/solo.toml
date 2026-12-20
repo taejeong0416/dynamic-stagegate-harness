@@ -33,6 +33,7 @@ docs = ["README.md", "CLAUDE.md", "docs/"]
 [records]
 index = "plans/INDEX.md"
 index_items = ["기록: 바뀐 동작"]
+progress = {item = "기록: 확인한 곳", levels = ["안 함", "검사", "화면", "기기"], rest = "기록: 남은 일"}
 
 [kinds.chore]
 states = ["IMPLEMENT", "RECORD"]
@@ -87,12 +88,13 @@ roles = ["implement"]
 [states.RECORD]
 sections = ["기록"]
 todo = [
-  "\"기록\"에 바뀐 동작, 확인한 곳(검사 출력, 화면, 기기 가운데 어디서 확인했는지), 고친 문서, 남은 일을 쓴다.",
+  "\"기록\"에 바뀐 동작, 확인한 곳, 고친 문서, 남은 일을 쓴다. 확인한 곳은 안 함, 검사(명령 출력만 봄), 화면(브라우저나 에뮬레이터에서 봄), 기기(실제 기기에서 봄) 가운데 가장 높은 하나로 시작하고 뒤에 어떻게 봤는지 쓴다(예: 화면. 에뮬레이터에서 저장까지 눌러 봤다).",
   "README와 docs에 영향이 있으면 고쳐 커밋한다.",
   "next P### --review로 문서 정합성 검토를 받는다. 검토자는 변경 diff와 [review] docs의 문서를 견준다.",
 ]
 checks = [
   {check = "filled", section = "기록", items = ["바뀐 동작", "확인한 곳", "고친 문서", "남은 일"], part = "solo"},
+  {check = "progress", part = "solo"},
 ]
 review = "{plan}과 계획을 시작한 뒤의 변경 diff {diff}를 읽는다. diff 파일 끝에 문서의 diff가 함께 있다. 프로젝트 문서 {docs} 가운데 이 변경과 관련된 곳을 읽는다. 다음만 FAIL로 낸다. (1) 이 변경 때문에 사실과 달라진 문서의 문장 (2) 고쳐야 하는데 고치지 않은 문서(코드 구조나 동작이 바뀌었는데 그것을 적은 문서를 고치지 않은 것, 결정이 바뀌었는데 결정을 적은 문서를 고치지 않은 것) (3) 서로 어긋나는 두 문서. {docs}에 없으면서 git이 추적하지 않는 파일, 문체, 표현, 문서에 더 적으면 좋을 내용은 FAIL로 내지 않는다."
 review_model = "sonnet"

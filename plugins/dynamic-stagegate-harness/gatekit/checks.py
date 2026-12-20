@@ -41,6 +41,18 @@ def filled_section(ctx, spec):
 
 
 @check
+def progress(ctx, spec):
+    """[records] progress의 item이 levels 가운데 하나로 시작한다. 계획 색인의 기능 표가 이 값으로 어디까지 확인했는지 보여 준다"""
+    from .records import level_of
+    conf = ctx["cfg"]["records"].get("progress")
+    if not conf:
+        return []
+    name, _, item = (x.strip() for x in conf["item"].partition(":"))
+    ok = level_of(bullets(ctx["s"].get(name, [])).get(item, ""), conf["levels"]) >= 0
+    return [] if ok else [f"'{name}' 절의 '{item}'은 {', '.join(conf['levels'])} 가운데 하나로 시작한다(예: {conf['levels'][-1]}. 어떻게 봤는지)"]
+
+
+@check
 def table(ctx, spec):
     """절의 index번째 표에 칸이 모두 찬 행이 min_rows개 이상 있다"""
     t = tables(sec(ctx, spec))

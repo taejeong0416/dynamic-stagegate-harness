@@ -112,7 +112,7 @@ def template_text(cfg, kind):
     for sec in k.get("extra_sections", []):
         if sec not in names:
             names.append(sec)
-    out = ["# P000 제목", "", "- 종류:", "- 선택:", "- 이어진 계획:", ""]
+    out = ["# P000 제목", "", "- 종류:", "- 선택:", "- 이어진 계획:", "- 기능:", ""]
     for sec in names:
         b = cfg["sections"].get(sec, {}).get("body", "").strip("\n")
         out += [f"## {sec}", ""] + ([b, ""] if b else [])

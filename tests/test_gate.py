@@ -744,6 +744,18 @@ class RecordTest(Repo):
         self.assertIn("보관한 계획 1개", diag)
         self.assertIn("| chore | RECORD | 4 |", diag)
 
+    def test_계획이_속한_기능을_색인에_적고_닫힌_계획도_파일에서_읽는다(self):
+        self.chore(1)
+        self.edit("plans/P001.md", ("- 기능:", "- 기능: 편집기"))
+        self.gate("start", "--kind", "chore", "--title", "n", "--with", "quick", "--feature", "홈")
+        self.assertIn("- 기능: 홈\n", (self.root / "plans" / "P002.md").read_text(encoding="utf-8"))
+        self.gate("abandon", "P002", "--why", "w")
+        index = (self.root / "plans" / "INDEX.md").read_text(encoding="utf-8").splitlines()
+        self.assertIn("| 편집기 | 없음 | P001 |", index)
+        self.assertFalse([x for x in index if x.startswith("| 홈 |")])  # 그만둔 계획뿐인 기능은 표에 없다
+        rows = [x for x in index if x.startswith("| P00")]
+        self.assertTrue(rows[0].endswith("| 편집기 |") and rows[1].endswith("| 홈 |"), index)
+
     def test_상태_기록이_없는_저장소에서도_계획_파일을_덮어쓰지_않고_색인의_행을_지우지_않는다(self):
         self.chore(1, "첫째")
         self.chore(2)
@@ -1650,11 +1662,38 @@ class SoloTest(Repo):
         self.assertIn("PLAN를 넘긴 뒤 '요구사항'이 바뀌었다", self.gate("next", "P001").stdout)
         self.edit("plans/P001.md", ("ok와 no를 둔다.", "ok를 둔다."))
         self.assertIn("P001 w: RECORD", self.gate("next", "P001").stdout)
-        self.edit("plans/P001.md", ("- 바뀐 동작:", "- 바뀐 동작: ok"), ("- 확인한 곳:", "- 확인한 곳: grep 출력"),
+        self.edit("plans/P001.md", ("- 바뀐 동작:", "- 바뀐 동작: ok"), ("- 확인한 곳:", "- 확인한 곳: 검사. grep 출력"),
                   ("- 고친 문서:", "- 고친 문서: 없음"), ("- 남은 일:", "- 남은 일: 없음"))
         self.assertIn("검토자 호출 1회", self.gate("next", "P001").stdout)
         self.assertIn("모든 상태를 지났다", self.gate("next", "P001", "--review").stdout)
         self.assertIn("문서 정합성", "".join(self.prompts()) + (self.root / ".gate" / "config.toml").read_text(encoding="utf-8"))
+
+
+    def test_기능_표는_가장_높은_확인과_그_뒤에_끝난_계획을_보이고_정하지_않은_값은_막는다(self):
+        self.assertEqual(self.install("solo").returncode, 0)
+        self.git("add", ".gate", ".githooks")
+        self.git("reset", "-q", ".gate/state.json")
+        self.git("commit", "-qm", "harness: install")
+        self.fake_reviewer()
+        for n, (feature, seen, bad) in enumerate((("편집기", "기기. S25에서 봤다", "기기에서 봤다"), ("편집기", "검사", "grep 출력"),
+                                                  ("편집기", "화면, 에뮬레이터", ""), ("홈", "화면", "")), 1):
+            pid = f"P{n:03d}"
+            self.gate("start", "--kind", "chore", "--title", "t", "--feature", feature)
+            self.edit(f"plans/{pid}.md", ("| 파일 | 바꿀 내용 |\n|---|---|", "| 파일 | 바꿀 내용 |\n|---|---|\n| src/a.py | x |"),
+                      ("- 바뀐 동작:", "- 바뀐 동작: a"), ("- 확인한 곳:", f"- 확인한 곳: {bad or seen}"),
+                      ("- 고친 문서:", "- 고친 문서: 없음"), ("- 남은 일:", f"- 남은 일: 할 일{n}"))
+            self.write("src/a.py", f"a = {n}\n")
+            self.git("add", "src", "plans")
+            self.assertEqual(self.git("commit", "-qm", "feat: a").returncode, 0)
+            self.assertIn("RECORD", self.gate("next", pid).stdout)
+            if bad:
+                self.assertIn("'확인한 곳'은 안 함, 검사, 화면, 기기 가운데 하나로 시작한다", self.gate("next", pid, "--review").stdout)
+                self.edit(f"plans/{pid}.md", (bad, seen))
+            self.assertIn("모든 상태를 지났다", self.gate("next", pid, "--review").stdout)
+        self.gate("start", "--kind", "chore", "--title", "t", "--feature", "편집기")
+        index = (self.root / "plans" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("| 편집기 | P005 | P003 | 기기 P001, 그 뒤 끝난 계획 2개 | 할 일3 |", index)
+        self.assertIn("| 홈 | 없음 | P004 | 화면 P004 | 할 일4 |", index)
 
 
 class DocReviewTest(Repo):

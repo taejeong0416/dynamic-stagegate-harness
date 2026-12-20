@@ -35,6 +35,7 @@ effort = "high"
 [records]
 index = "plans/INDEX.md"
 index_items = ["기록: 바뀐 동작"]
+progress = {item = "기록: 확인한 곳", levels = ["안 함", "검사", "화면", "기기"], rest = "기록: 남은 일"}
 
 [kinds.work]
 states = ["PLAN", "IMPLEMENT", "RECORD"]
@@ -102,9 +103,10 @@ checks = [
 roles = ["record"]
 sections = ["기록"]
 todo = [
-  "\"기록\"에 바뀐 동작, 확인한 곳(검사 출력, 화면, 기기 가운데 어디서 확인했는지), 고친 문서, 남은 일을 쓴다.",
+  "\"기록\"에 바뀐 동작, 확인한 곳, 고친 문서, 남은 일을 쓴다. 확인한 곳은 안 함, 검사(명령 출력만 봄), 화면(브라우저나 에뮬레이터에서 봄), 기기(실제 기기에서 봄) 가운데 가장 높은 하나로 시작하고 뒤에 어떻게 봤는지 쓴다(예: 화면. 에뮬레이터에서 저장까지 눌러 봤다).",
   "README와 docs에 영향이 있으면 고쳐 커밋한다.",
 ]
 checks = [
   {check = "filled", section = "기록", items = ["바뀐 동작", "확인한 곳", "고친 문서", "남은 일"]},
+  {check = "progress"},
 ]

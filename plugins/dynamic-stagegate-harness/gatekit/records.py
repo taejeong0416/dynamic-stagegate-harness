@@ -14,6 +14,7 @@ DEFAULTS = {
     "archive_file": "",     # 현재 상태 문서에서 닫힌 항목을 옮기는 문서
     "index": "",            # 계획 색인 파일. 비우면 만들지 않는다
     "index_items": [],      # 색인에 옮길 계획 파일 항목. "절: 항목" 꼴
+    "progress": {},         # 기능 표. {item = "절: 항목", levels = [낮은 확인부터 높은 확인까지], rest = "절: 항목"(남은 일)}
     "ledgers": [],          # 덧붙이기만 하는 기록(실험 기록, 결정 문서)
     "item_id": "",          # 현재 상태 문서 항목의 고정 ID 정규식(예: "\\[(S\\d{3})\\]")
     "keep_closed": 10,      # state.json에 남겨 둘 닫힌 계획 수. 근거 없이 정한 값
@@ -59,14 +60,56 @@ def settle(flow):
     return moved
 
 
+def level_of(value, levels):
+    """항목 값이 시작하는 확인 수준의 차례. 정한 값으로 시작하지 않으면 -1"""
+    return next((i for i, x in enumerate(levels) if re.match(re.escape(x) + r"(?!\w)", value)), -1)
+
+
+def feature_rows(plans, texts):
+    """기능마다 한 줄: 진행 중인 계획, 마지막으로 끝난 계획, 가장 높은 수준으로 확인한 마지막 계획과 그 뒤에 끝난 계획 수, 남은 일.
+    수준 하나로 합치면 작은 계획이 수준을 낮추거나, 확인한 뒤 바뀐 코드까지 확인한 것으로 보인다"""
+    prog, groups = REC["progress"], {}
+    for pid, p in plans.items():
+        name = feature_of(texts[pid])
+        if name and p["state"] != "ABANDONED":
+            groups.setdefault(name, []).append(pid)
+    if not groups:
+        return []
+
+    def item(pid, key):
+        sec, _, name = key.partition(":")
+        return bullets(sections(texts[pid]).get(sec.strip(), [])).get(name.strip(), "").replace("|", "/")
+    out = ["## 기능", "", "| 기능 | 진행 중 | 마지막으로 끝난 계획 |" + (" 확인 | 남은 일 |" if prog else ""),
+           "|---|---|---|" + ("---|---|" if prog else "")]
+    for name, pids in sorted(groups.items()):
+        done = sorted((pid for pid in pids if plans[pid]["state"] == "DONE"), key=lambda pid: closed_at(plans[pid]))
+        row = [name, ", ".join(sorted(set(pids) - set(done))) or "없음", done[-1] if done else "없음"]
+        if prog:
+            got = [level_of(item(pid, prog["item"]), prog["levels"]) for pid in done]
+            best = max(got, default=-1)
+            last = max((i for i, g in enumerate(got) if g == best), default=0)
+            after = len(done) - 1 - last
+            row.append("기록 없음" if best < 0 else f"{prog['levels'][best]} {done[last]}" + (f", 그 뒤 끝난 계획 {after}개" if after else ""))
+            row.append(item(done[-1], prog["rest"]) if done and prog.get("rest") else "")
+        out.append("| " + " | ".join(row) + " |")
+    return [*out, "", "## 계획", ""]
+
+
+def feature_of(text):
+    """계획 파일 머리의 '- 기능:' 값"""
+    m = re.search(r"^- 기능:[ \t]*(.*)$", text.split("\n## ")[0], re.M)
+    return m.group(1).strip().replace("|", "/") if m else ""
+
+
 def write_index(flow):
     """닫힌 계획마다 한 줄. 계획 파일 경로는 바꾸지 않는다. 상태 기록에 없는 계획(다른 컴퓨터에서 닫은 계획)의 행은 그대로 둔다"""
     if not REC["index"]:
         return
     items = [tuple(x.strip() for x in s.split(":", 1)) for s in REC["index_items"]]
-    rows = ["# 계획 색인", "", "| 계획 | 제목 | 종류 | 결과 | 닫은 때 | " + " | ".join(i for _, i in items) + (" |" if items else ""),
-            "|---|---|---|---|---|" + "---|" * len(items)]
+    cols = [i for _, i in items] + ["기능"]
     plans, lines = all_plans(flow), {}
+    texts = {pid: read(p["plan"]) for pid, p in plans.items()}
+    rows = ["# 계획 색인", "", *feature_rows(plans, texts), "| 계획 | 제목 | 종류 | 결과 | 닫은 때 | " + " | ".join(cols) + " |", "|---|---|---|---|---|" + "---|" * len(cols)]
     for line in read(REC["index"]).splitlines():
         m = re.match(rf"\| ({re.escape(P['plan_prefix'])}\d+) \|", line)
         if m and m.group(1) not in plans:
@@ -74,9 +117,9 @@ def write_index(flow):
     for pid, p in plans.items():
         if p["state"] not in CLOSED:
             continue
-        f = ROOT / p["plan"]
-        s = sections(f.read_text(encoding="utf-8")) if f.exists() else {}
+        s = sections(texts[pid])
         cells = [bullets(s.get(sec, [])).get(item, "").replace("|", "/") for sec, item in items]
+        cells.append(feature_of(texts[pid]))
         lines[pid] = (f"| {pid} | {p['title'].replace('|', '/')} | {p['kind']} | {'끝남' if p['state'] == 'DONE' else '그만둠'} | "
                       f"{p['entered'][p['state']]['at'][:10]} | " + " | ".join(cells) + (" |" if items else ""))
     rows += [line for _, line in sorted(lines.items())]

@@ -112,7 +112,7 @@ def cmd_start(a, flow):
     plan = (PLANS / f"{pid}.md").relative_to(ROOT).as_posix()
     tpl = template_text(CFG, a.kind)
     tpl = re.sub(r"^# \S+ 제목", lambda _: f"# {pid} {a.title}", tpl, count=1, flags=re.M)
-    for k, v in (("종류", a.kind), ("선택", ", ".join(opts)), ("이어진 계획", a.from_ or "")):
+    for k, v in (("종류", a.kind), ("선택", ", ".join(opts)), ("이어진 계획", a.from_ or ""), ("기능", a.feature or "")):
         tpl = re.sub(rf"^- {k}:.*$", lambda _: f"- {k}: {v}".rstrip(), tpl, count=1, flags=re.M)
     (ROOT / plan).write_text(tpl, encoding="utf-8")
     p = {"title": a.title, "kind": a.kind, "from": a.from_, "plan": plan, "version": CFG["version"], "engine": ENGINE,
@@ -122,6 +122,9 @@ def cmd_start(a, flow):
     advance(p, sections(tpl), None, "start")
     flow["plans"][pid] = p
     save(flow)
+    records.write_index(flow)  # 기능 표에 진행 중인 계획이 나온다
+    if a.feature and records.REC["index"] and not P["shared"]:
+        print(f"계획 색인 {records.REC['index']}의 기능 표에 더했다. 계획 파일과 함께 커밋한다")
     show_todo(pid, p)
     if stage_due(flow):
         print(stage_due(flow))
@@ -557,6 +560,7 @@ def main(argv=None):
     s.add_argument("--title", required=True)
     s.add_argument("--from", dest="from_")
     s.add_argument("--with", dest="with_", help="켤 선택 상태(쉼표로 여러 개)")
+    s.add_argument("--feature", help="계획이 속한 기능의 이름. 계획 색인에 나온다")
     n = sub.add_parser("next")
     n.add_argument("pid")
     n.add_argument("--review", action="store_true")
