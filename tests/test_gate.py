@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -1680,6 +1681,15 @@ class GuardTest(Repo):
         for cmd in ("cat .gate/state*.json", "ls .gate/*", "sed -n 1,5p .gate/gatekit/core.py", "python src/core.py"):
             self.assertIsNone(self.guard("Bash", command=cmd), cmd)
 
+    def test_따옴표_속_정규식과_heredoc_속_경로와_복사할_원본은_막지_않는다(self):
+        for cmd in ("env | sed 's/=.*/=set/'", "python - <<'E'\nimport re\nprint(re.sub('<.*?>', '', 'x'))\nE",
+                    "python - <<'E'\ns = 'a > b, src/a.py는 그대로 둔다'\nE", "cp src/a.py out/a.txt",
+                    "sed -n 1,5p .gate/GATE.md; ls .gate 2>/dev/null"):
+            self.assertIsNone(self.guard("Bash", command=cmd), cmd)
+        for cmd in ("rm -rf .*", "cp out/a.txt src/a.py", "cp out/a.txt 'src/a.py' && ls", "cat > src/a.py <<'E'\nx\nE",
+                    "python - <<'E' > src/a.py\nprint(1)\nE"):
+            self.assertIsNotNone(self.guard("Bash", command=cmd), cmd)
+
     def test_색인에서만_지우는_git_rm은_엔진과_상태_파일에도_허용한다(self):
         for cmd in ("git rm -r -q --cached .gate/gatekit .gate/library .gate/gate.py",
                     "git rm --cached .gate/state.json && git status --short"):
@@ -1756,6 +1766,54 @@ class GuardTest(Repo):
         self.assertNotIn("서버 작업을 띄웠는데", blocked)
         code_mode = stop({"content": "Permission denied for Bash: 실행 상태이고 gate run 기록이 없어", "is_error": True})
         self.assertNotIn("서버 작업을 띄웠는데", code_mode)  # Code Mode 코드 안에서 막힌 호출
+
+    def hook(self, event, rows, **inp):
+        """대화 기록 rows를 두고 hook을 부른 출력"""
+        log, sid = self.root / "t.jsonl", uuid.uuid4().hex
+        self.addCleanup((Path(tempfile.gettempdir()) / f"gatekit_stop_{sid}.json").unlink, missing_ok=True)
+        log.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n", encoding="utf-8")
+        return run([*PY, str(PLUGIN / "hooks" / "run.py"), event], self.root,
+                   json.dumps({"transcript_path": str(log), "session_id": sid, **inp}),
+                   ENV | {"CLAUDE_PROJECT_DIR": str(self.root)}).stdout
+
+    def test_stop은_사용자가_멈춘_뒤_새_입력이_올_때까지_계획_상태로_막지_않는다(self):
+        self.gate("start", "--kind", "chore", "--title", "t", "--with", "quick")
+        cmd = {"type": "tool_use", "id": "g1", "name": "Bash", "input": {"command": "python .gate/gate.py status P001"}}
+        rows = [{"type": "user", "message": {"content": "이어서 해"}}, {"type": "assistant", "message": {"content": [cmd]}}]
+
+        def denied(text):
+            return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "g1", "is_error": True,
+                                                             "content": text}]}}
+        done = {"type": "user", "origin": {"kind": "task-notification"},
+                "message": {"content": "<task-notification>\n<task-id>a1</task-id>\n</task-notification>"}}
+        no = "The user doesn't want to proceed with this tool use. The tool use was rejected."
+        stay = "P001 t가 RECORD에 머물러 있다"
+        self.assertIn(stay, self.hook("stop", rows))
+        self.assertIn(stay, self.hook("stop", [*rows, done]))
+        self.assertNotIn(stay, self.hook("stop", [*rows, denied(no), done]))
+        stopped = {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
+        self.assertNotIn(stay, self.hook("stop", [*rows, stopped, done]))
+        self.assertIn(stay, self.hook("stop", [*rows, denied(no + " the user said:\n기록부터 해"), done]))
+        self.assertIn(stay, self.hook("stop", [*rows, denied("PreToolUse:Bash hook error: x"), done]))
+        self.assertIn(stay, self.hook("stop", [*rows, denied(no), {"type": "user", "message": {"content": "계속해"}}, rows[1]]))
+
+    def test_인용_확인은_작업_중간에_보낸_메시지를_읽고_사용자가_쓰지_않은_글은_읽지_않는다(self):
+        def queued(text, kind="human", mode="prompt"):
+            return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": text, "commandMode": mode,
+                                                         "origin": {"kind": kind}}}
+
+        def ok(*rows):
+            cmd = 'python -X utf8 .gate/gate.py delegate --quote "알아서 정해" --until 2099-01-01'
+            return self.hook("guard", [{"type": "user", "message": {"content": "시작해"}}, *rows], tool_name="Bash",
+                             tool_input={"command": cmd}) == ""
+        said = {"type": "user", "message": {"content": "이건 알아서 정해"}}
+        skill = {"type": "user", "isMeta": True, "message": {"content": [{"type": "text", "text": "Base directory for this skill"}]}}
+        self.assertTrue(ok(queued("이건 알아서 정해")))
+        self.assertTrue(ok(said, skill))  # skill 본문이 붙어도 같은 턴이다
+        self.assertFalse(ok(said, {"type": "user", "message": {"content": "다음 거 해"}}))
+        self.assertFalse(ok(queued("이건 알아서 정해", kind="peer")))
+        self.assertFalse(ok(queued("이건 알아서 정해", kind="task-notification", mode="task-notification")))
+        self.assertFalse(ok({**said, "isMeta": True, "origin": {"kind": "peer"}}))
 
     def test_stop은_백그라운드_서브에이전트가_도는_동안_커밋하지_않은_코드를_막지_않는다(self):
         self.write("src/a.py", "a = 5\n")

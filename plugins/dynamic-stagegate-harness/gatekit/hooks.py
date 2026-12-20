@@ -40,21 +40,25 @@ INCIDENT = re.compile(r"\bincident\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)
 APPROVED = re.compile(r"\.gate/gate\.py\s+(?:next|back)\b[^;&|\n]*?--approved\s+(?:\"([^\"]*)\"|'([^']*)')")
 DELEGATE = re.compile(r"\.gate/gate\.py\s+(delegate|feedback)\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
 ADOPT = re.compile(r"\badopt\s+(\S+)\s+--approved\s+(?:\"([^\"]*)\"|'([^']*)')")
-SHELL_WRITE = re.compile(r"(>>?|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|Set-Content|Out-File|Add-Content|Copy-Item|Move-Item)"
+SHELL_WRITE = re.compile(r"(>>?|\btee\b|\bsed\s+-i|\bmv\b|Set-Content|Out-File|Add-Content|Move-Item)"
                          r"[^\n|;&]*?([\w.][\w./-]*\.\w+)")
+# 복사는 마지막 인자에만 쓴다. 앞 인자는 읽기만 한다
+SHELL_COPY = re.compile(r"(?<![\w./-])(cp|Copy-Item)\s[^\n|;&]*?([\w.][\w./-]*\.\w+)[\"']?[ \t]*(?=$|[\n|;&)])")
 # 구조 파일을 쓰거나 옮기거나 지울 수 있는 명령. 인터프리터는 무엇을 쓰는지 알 수 없어 넣는다
 WRITE_CMD = re.compile(r">|\bsed\s+-i|(?<![\w./-])(tee|cp|mv|rm|rmdir|del|ln|touch|truncate|rsync|python3?|py|node|perl|ruby)"
                        r"(?![\w./-])|Set-Content|Out-File|Add-Content|Copy-Item|Move-Item|Remove-Item|New-Item")
 PATH_ARG = re.compile(r"[\w.*?\[][\w.*?\[\]/-]*")
+QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 
 
 def cmd_paths(cmd, root):
-    """명령에 나온 경로. glob은 저장소에서 펼친 경로도 넣는다"""
-    out = set()
+    """명령에 나온 경로. glob은 저장소에서 펼친 경로도 넣는다. 따옴표와 heredoc 안에서는 셸이 glob을 펼치지 않으므로
+    이름 없이 기호만 있는 토큰(정규식의 .*)은 펼치지 않는다. .*가 .gate에 맞아 무관한 명령이 막혔다(I-KIT 2026-12-20)"""
+    out, bare = set(), set(PATH_ARG.findall(QUOTED.sub(" ", HEREDOC_BODY.sub(" ", cmd))))
     for t in PATH_ARG.findall(cmd):
         t = t.removeprefix("./")
         out.add(t)
-        if any(c in t for c in "*?["):
+        if any(c in t for c in "*?[") and (re.search(r"\w", t) or t in bare):
             try:
                 out |= {x.replace("\\", "/") for x in glob.glob(t, root_dir=root, recursive=True)}
             except (ValueError, OSError):
@@ -116,6 +120,7 @@ RM_CACHED = re.compile(r"^\s*git(?:\s+-C\s+" + ARG + r")?\s+rm\b(?=(?:[^\"']|\"[
 
 
 HEREDOC = re.compile(r"\b(python3?|py)(\s+-X\s+utf8)?\s+-\s+<<\s*'?(\w+)'?\n(.*?)\n\3(?:\n|$)", re.S)
+HEREDOC_BODY = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2(?=\n|$)", re.S)
 NO_STATE = "__gate_heredoc__"  # 상태를 다루지 않는 heredoc 자리. 실제 명령이 이 이름일 수 없다
 
 
@@ -265,11 +270,12 @@ def guard(inp):
             mark.parent.mkdir(parents=True, exist_ok=True)
             mark.write_text(json.dumps({"hash": quotes_hash(quotes), "quotes": quotes}, ensure_ascii=False), encoding="utf-8")
     hit = next((t for t in sorted(paths) if protected_path(t)), None)
-    if hit and WRITE_CMD.search(cmd) and not state_safe(cmd, state_rel):
+    if hit and WRITE_CMD.search(DROP_REDIR.sub(" ", cmd)) and not state_safe(cmd, state_rel):
         deny(f"{hit}는 하네스 구조 파일이라 셸로 쓰거나 옮기거나 지우거나 복사하지 않는다. 구조는 제안서와 adopt로 바꾸고, "
              "엔진(.gate/gatekit)은 플러그인 저장소에서 고쳐 그 저장소의 tests/로 시험한 뒤 setup update로 받는다.")
     flow = load()
-    for m in SHELL_WRITE.finditer(cmd):
+    shell = HEREDOC.sub(" ", cmd)  # Python heredoc 본문의 >와 경로는 셸이 쓰는 파일이 아니다
+    for m in [*SHELL_WRITE.finditer(shell), *SHELL_COPY.finditer(shell)]:
         if is_code_any(m.group(2), flow):
             why = code_gate(m.group(2), flow)
             if why:
@@ -356,15 +362,55 @@ def result_text(x):
     return body if isinstance(body, str) else " ".join(y.get("text", "") for y in body or [] if isinstance(y, dict))
 
 
+def typed(d):
+    """사용자가 직접 쓴 글. 아니면 빈 글. 턴 중간에 보낸 메시지는 user 행이 아니라 queued_command attachment로 남는다.
+    도구 결과, hook 피드백, 작업 알림, 다른 세션의 메시지, skill 본문 같은 메타 행, 중단 표시는 뺀다"""
+    if d.get("isSidechain") or d.get("isMeta"):
+        return ""
+    src = d
+    if d.get("type") == "attachment":
+        src = d.get("attachment") or {}
+        if src.get("type") != "queued_command" or src.get("commandMode") != "prompt" or src.get("isMeta"):
+            return ""
+        c = src.get("prompt")
+    elif d.get("type") == "user":
+        c = d["message"]["content"]
+    else:
+        return ""
+    if (src.get("origin") or {}).get("kind", "human") != "human":
+        return ""
+    if not isinstance(c, str):
+        if any(x.get("type") == "tool_result" for x in c or []):
+            return ""
+        c = "\n".join(x.get("text", "") for x in c or [] if x.get("type") == "text")
+    return "" if c.startswith(("Stop hook feedback", "<task-notification>", INTERRUPTED)) else " ".join(c.split())
+
+
+INTERRUPTED = "[Request interrupted by user"
+
+
+def halts(d):
+    """사용자가 작업을 멈춘 행인가: 요청 중단이나, 할 말을 붙이지 않은 도구 호출 거절"""
+    c = d["message"]["content"] if d.get("type") == "user" else ""
+    texts = [c] if isinstance(c, str) else [x.get("text", "") if x.get("type") == "text" else
+                                            result_text(x) if x.get("is_error") else "" for x in c]
+    return any(t.startswith(INTERRUPTED) or t.startswith("The user doesn't want to") and "the user said:" not in t
+               for t in texts)
+
+
 def read_transcript(path, launch, bg_exec=None, session=None):
     """bg_exec(cmd)가 참인 run_in_background 명령도 서버 실행으로 센다(그 자리에서 돌리는 ssh).
     session을 주면 record가 남긴 세션 기록의 편집, gate 명령, 서버 실행도 더한다"""
     from .core import ROOT
-    rows = []
+    rows, said, halted = [], [], False  # said: (그 뒤에 올 행의 번호, 사용자가 쓴 글)
     with open(path, encoding="utf-8") as f:
         for line in f:
             d = json.loads(line)
+            if typed(d):
+                said.append((len(rows), typed(d)))
+                halted = False
             if d.get("type") in ("user", "assistant") and not d.get("isSidechain"):
+                halted = halted or halts(d)
                 rows.append(d)
 
     def text_of(d):
@@ -373,6 +419,8 @@ def read_transcript(path, launch, bg_exec=None, session=None):
 
     def is_prompt(d):
         c = d["message"]["content"]
+        if d.get("isMeta") and not d.get("origin"):  # skill 본문, 이미지 정보처럼 턴 중간에 붙는 행
+            return False
         return d["type"] == "user" and (isinstance(c, str) or not any(x.get("type") == "tool_result" for x in c)) \
             and not text_of(d).startswith("Stop hook feedback")
 
@@ -444,28 +492,16 @@ def read_transcript(path, launch, bg_exec=None, session=None):
             edited_turn |= files
             if cmd and (launch.search(cmd) or (bg_exec and ev.get("bg") and bg_exec(cmd))):
                 launched = True
-    prompt = " ".join(text_of(rows[start]).split()) if rows else ""
-    notified = "<task-notification>" in prompt
+    prompt = "\n".join(t for i, t in said if i >= start)
+    notified = bool(rows) and "<task-notification>" in text_of(rows[start])
     return {"own": own, "edited": edited, "own_turn": own_turn, "edited_turn": edited_turn, "launched": launched,
-            "text": "\n".join(text), "prompt": prompt, "notified": notified, "agents": agents}
+            "text": "\n".join(text), "prompt": prompt, "notified": notified, "agents": agents, "halted": halted}
 
 
 def session_prompts(path):
-    """이 세션의 사용자 입력. 도구 결과, hook 피드백, 작업 알림, 메타 메시지는 뺀다. 공백은 하나로 줄인다"""
-    out = []
+    """이 세션에서 사용자가 쓴 글 목록. 공백은 하나로 줄인다"""
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            d = json.loads(line)
-            if d.get("type") != "user" or d.get("isSidechain") or d.get("isMeta"):
-                continue
-            c = d["message"]["content"]
-            if not isinstance(c, str):
-                if any(x.get("type") == "tool_result" for x in c):
-                    continue
-                c = "\n".join(x.get("text", "") for x in c if x.get("type") == "text")
-            if not c.startswith(("Stop hook feedback", "<task-notification>")):
-                out.append(" ".join(c.split()))
-    return out
+        return [t for t in (typed(json.loads(line)) for line in f) if t]
 
 
 def eta_passed(run):
@@ -509,7 +545,8 @@ def stop_problems(inp):
         problems.append("이번 턴에 서버 작업을 띄웠는데 답에 남은 시간과 끝나는 시각(예: 약 20분, 01:05쯤)이 없다.")
     # 이번 턴에 gate 명령으로 다룬 계획, 결과 알림으로 시작한 턴이면 이 세션이 다룬 계획.
     # 일반 질문이나 부가 작업 턴은 계획 상태로 막지 않는다
-    watch = t["own_turn"] | (t["own"] if t["notified"] else set())
+    # 사용자가 작업을 멈춘 뒤 새로 쓴 말이 없으면 계획을 이어서 하라고 하지 않는다(I-KIT P004)
+    watch = set() if t["halted"] else t["own_turn"] | (t["own"] if t["notified"] else set())
     for pid in sorted(pid for pid in watch if pid in flow["plans"]):
         p = flow["plans"][pid]
         if p.get("hold") and p["hold"]["quote"] in t["prompt"]:
@@ -519,7 +556,8 @@ def stop_problems(inp):
         st = state_def(p)
         if p["state"] in cfg_for(p)["project"]["stop_states"]:
             problems.append(f"{pid} {p['title']}가 {p['state']}에 머물러 있다. 할 일을 하고 "
-                            f"python -X utf8 .gate/gate.py next {pid}로 넘긴다.")
+                            f"python -X utf8 .gate/gate.py next {pid}로 넘긴다. 사용자 답이 있어야 할 수 있으면 "
+                            "AskUserQuestion으로 묻는다.")
         elif st.get("run") and p.get("run") and (t["notified"] or eta_passed(p["run"])):
             spec = next((c for c in st.get("checks", []) if c["check"] == "results"), None)
             if spec:
