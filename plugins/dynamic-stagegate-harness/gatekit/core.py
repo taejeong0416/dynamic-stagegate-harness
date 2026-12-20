@@ -486,7 +486,11 @@ def plan_text(p):
     return (ROOT / p["plan"]).read_text(encoding="utf-8")
 
 
-PATH_TOKEN = re.compile(r"[\w.][\w./-]*")
+# 괄호와 대괄호는 app/(tabs)/[id].tsx처럼 안이 영문이고 바로 뒤에 경로가 이어질 때만 경로로 읽는다. a.py(새 파일)은 a.py다
+PATH_PART = (r"\[{1,2}[A-Za-z0-9_.@+-]+\]{1,2}(?=[A-Za-z0-9_.@(\[/*-])"
+             r"|\([A-Za-z0-9_.@+-]*\)(?=[A-Za-z0-9_.@(\[/*-])")
+PATH_TOKEN = re.compile(rf"(?:[\w.@+$/-]|{PATH_PART})+")
+GLOB_TOKEN = re.compile(rf"(?:[\w.@+$/*-]|{PATH_PART})+")
 
 
 def files_text(s, cfg=None):
@@ -509,7 +513,7 @@ def plan_files(s, cfg=None):
 
 def plan_globs(s, cfg=None):
     """files_section에 *로 묶어 적은 코드 경로. 편집과 커밋은 파일 이름으로만 열려 이 경로로는 열리지 않는다"""
-    return sorted({t for t in re.findall(r"[\w.*][\w.*/-]*", files_text(s, cfg)) if "*" in t and is_code(t, cfg)})
+    return sorted({t for t in GLOB_TOKEN.findall(files_text(s, cfg)) if "*" in t and is_code(t, cfg)})
 
 
 # 코드 속 숫자

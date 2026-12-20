@@ -393,6 +393,27 @@ class FlowTest(Repo):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("src/other.py", r.stdout + r.stderr)
 
+    def test_괄호와_대괄호가_든_파일_이름을_변경_파일_표에서_읽는다(self):
+        names = ["src/[id].tsx", "src/(tabs)/index.tsx", "src/[[...slug]]/page.tsx", "src/@modal/(.)photo/[id]/page.tsx",
+                 "src/patches/@azzapp+react-native-skia-video+1.0.patch", "src/blog.$slug.tsx"]
+        self.gate("start", "--kind", "chore", "--title", "t")
+        cells = [*names, "src/a.py(새 파일)", "src/b.py(new)", "`src/c.py`", "[d](src/d.py)", "(src/e.py)"]
+        self.edit("plans/P001.md", ("| 파일 | 바꿀 내용 |\n|---|---|", "| 파일 | 바꿀 내용 |\n|---|---|\n"
+                                    + "\n".join(f"| {c} | x |" for c in cells)))
+        for f in [*names, "src/a.py", "src/b.py", "src/c.py", "src/d.py", "src/e.py"]:
+            self.assertIsNone(self.guard("Write", file_path=str(self.root / f)), f)
+        self.assertIsNotNone(self.guard("Write", file_path=str(self.root / "src/index.tsx")))
+        self.edit("plans/P001.md", *((f"| {c} | x |\n", "") for c in cells[5:-1]), (f"| {cells[-1]} | x |", ""))  # chore 상한은 5개다
+        for f in names[:5]:
+            self.write(f, "x\n")
+        self.git("add", "src", "plans")
+        r = self.git("commit", "-qm", "feat: x")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.edit("plans/P001.md", ("| src/[id].tsx |", "| src/(tabs)/* |"))
+        self.assertIn("묶어 적은 경로가 있다: src/(tabs)/*", self.gate("next", "P001").stdout)
+        self.edit("plans/P001.md", ("| src/(tabs)/* |", "| src/[id].tsx |"))
+        self.assertIn("P001 t: RECORD", self.gate("next", "P001").stdout)
+
     def test_변경_파일_표에_별표로_묶은_경로가_있으면_넘기지_않는다(self):
         self.gate("start", "--kind", "chore", "--title", "t")
         self.fill_chore("P001")

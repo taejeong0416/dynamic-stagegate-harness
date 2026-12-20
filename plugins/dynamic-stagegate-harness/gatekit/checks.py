@@ -221,7 +221,7 @@ def command(ctx, spec):
             return []
         where = f"'{spec.get('section')}' 절의 '{spec.get('item', '명령')}'" if spec.get("section") else "명령"
         return [f"{where}이 비었다" + (f"(config [project] {use}도 비었다)" if use else "")]
-    cmd = cmd.replace("{files}", " ".join(plan_files(ctx["s"], ctx["cfg"])))
+    cmd = cmd.replace("{files}", " ".join(f'"{f}"' if re.search(r"[()\[\]$]", f) else f for f in plan_files(ctx["s"], ctx["cfg"])))
     fail = spec.get("expect") == "fail"
     if fail:
         key = test_fingerprint(ctx, cmd)
