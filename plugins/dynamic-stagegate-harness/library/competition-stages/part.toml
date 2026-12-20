@@ -1,6 +1,6 @@
 name = "competition-stages"
 description = "대회 단계(준비, baseline, 결합, 동결, 재현)와 단계별 허용 종류"
-version = 1
+version = 2
 origin = "library"
 requires = ["experiment", "measure", "infra"]
 applies_when = {answer = {work = "experiment", ships = "yes"}}
@@ -29,3 +29,8 @@ kinds = ["freeze", "tune", "infra"]
 n = 4
 name = "재현, 최종 제출"
 kinds = ["repro", "infra"]
+
+[[attach]]
+roles = ["record"]
+at = 60
+todo = ["대회에 제출한 계획이면 점수가 같거나 덮어썼을 때 어느 제출이 최종으로 선정되는지 API나 제출 화면에서 확인하고, 남길 제출을 다시 지정한다."]

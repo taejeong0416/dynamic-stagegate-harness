@@ -325,6 +325,7 @@ todo = [
   "progress/ideas.md 행의 상태를 결과에 맞게 고치고 실험 번호를 쓴다.",
   "결과가 일반 원칙과 어긋나는지 \"기록\" 절에 쓴다.",
   "답에 \"기록\" 절 내용을 옮겨 쓴다.",
+  "대회에 제출한 계획이면 점수가 같거나 덮어썼을 때 어느 제출이 최종으로 선정되는지 API나 제출 화면에서 확인하고, 남길 제출을 다시 지정한다.",
 ]
 checks = [
   {check = "refs", section = "기록", pattern = "E\\d{3}", file = "experiments/log.csv", required = true, skip = ["eda", "infra"], part = "experiment"},
