@@ -1,6 +1,6 @@
 name = "experiment"
 description = "실험 경로(new, model, tune, freeze, repro). 조사와 후보에서 출발해 계획, 구현, 실행, 기록, 재계획으로 간다"
-version = 2
+version = 3
 origin = "library"
 applies_when = {answer = {work = "experiment"}}
 
@@ -222,7 +222,7 @@ todo = [
 ]
 checks = [
   {check = "filled", section = "결정", items = ["고른 갈래", "status.md 영향"]},
-  {check = "unchanged", state = "PLAN", sections = ["비교 기준", "결과별 다음 행동"], skip = ["eda"]},
+  {check = "unchanged", state = "PLAN", sections = ["비교 기준", "결과별 다음 행동"], carry = ["비교 기준", "결과별 다음 행동[1]"], carry_before = "RECORD", skip = ["eda"]},
   {check = "choice", section = "결정", item = "고른 갈래", options = "결과별 다음 행동", escape = "예상 밖"},
   {check = "commit_since", path = "progress/status.md", mention = true},
   {check = "doc_size"},

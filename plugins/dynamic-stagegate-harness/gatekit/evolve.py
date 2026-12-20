@@ -136,7 +136,10 @@ def lint(cfg):
                     if c["state"] not in states[:states.index(s)]:
                         bad.append(f"{kname}/{s}: unchanged가 가리키는 {c['state']}가 이 종류에서 {s}보다 앞 상태가 아니다")
                     bad += [f"{kname}/{s}: unchanged가 가리키는 절 '{x}'이 계획 틀에 없다"
-                            for x in c.get("sections", []) if x not in ts]
+                            for x in [*c.get("sections", []), *(re.sub(r"\[\d+\]$", "", x) for x in c.get("carry", []))]
+                            if x not in ts]
+                    if c.get("carry") and c.get("carry_before") not in states[:states.index(s)]:
+                        bad.append(f"{kname}/{s}: unchanged의 carry에는 {s}보다 앞 상태를 carry_before로 적는다")
             if st.get("edit") not in (None, "tests"):
                 bad.append(f"{s}: edit는 \"tests\"만 쓸 수 있다(지금 {st['edit']})")
             elif st.get("edit") and not (st.get("code") and cfg["project"]["tests"]):

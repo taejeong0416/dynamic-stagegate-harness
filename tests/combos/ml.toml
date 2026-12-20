@@ -344,7 +344,7 @@ todo = [
 ]
 checks = [
   {check = "filled", section = "결정", items = ["고른 갈래", "status.md 영향"], part = "experiment"},
-  {check = "unchanged", state = "PLAN", sections = ["비교 기준", "결과별 다음 행동"], skip = ["eda"], part = "experiment"},
+  {check = "unchanged", state = "PLAN", sections = ["비교 기준", "결과별 다음 행동"], carry = ["비교 기준", "결과별 다음 행동[1]"], carry_before = "RECORD", skip = ["eda"], part = "experiment"},
   {check = "choice", section = "결정", item = "고른 갈래", options = "결과별 다음 행동", escape = "예상 밖", part = "experiment"},
   {check = "commit_since", path = "progress/status.md", mention = true, part = "experiment"},
   {check = "doc_size", part = "experiment"},

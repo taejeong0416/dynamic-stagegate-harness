@@ -356,7 +356,7 @@ def reviewed(ctx, spec):
 @check
 def unchanged(ctx, spec):
     """state를 넘긴 뒤 그 상태가 쓰는 절이 바뀌지 않았다. sections로 볼 절을, section과 items로 bullet 항목을 고른다.
-    조건이 맞지 않아 건너뛴 상태는 보지 않는다"""
+    조건이 맞지 않아 건너뛴 상태는 보지 않는다. carry를 주면 결정을 여러 계획에 옮겨 적은 변경은 넘긴다(carried)"""
     p, st = ctx["p"], spec["state"]
     snap = p.get("passed", {}).get(st)
     if snap is None:
@@ -367,11 +367,44 @@ def unchanged(ctx, spec):
         keys = spec.get("sections") or ([spec["section"]] if spec.get("section") else
                                         ctx["cfg"]["states"][st].get("sections", []))
     cur = snapshot(ctx["s"])
+    if spec.get("carry") and any(snap.get(k) != cur.get(k) for k in keys) and carried(ctx, spec, keys, snap):
+        ctx.setdefault("notes", []).append(
+            f"{st}를 넘긴 뒤 바뀐 절({', '.join(k for k in keys if snap.get(k) != cur.get(k))})은 결정 전파 커밋에서 왔고 "
+            f"{', '.join(spec['carry'])}는 그대로라 넘긴다")
+        return []
     if st in p.get("frozen", []):  # gate run 뒤에는 결과가 보이므로 다시 넘겨도 기준을 바꾸지 않는다
         how = f"gate run 뒤라 {st}를 다시 넘겨도 기준이 그대로다. 되돌리고, 새 기준이 필요하면 start --from {ctx['pid']}로 잇는다"
     else:
         how = f"되돌리거나 back으로 {st}에 돌아가 다시 넘긴다"
     return [f"{st}를 넘긴 뒤 '{k}'이 바뀌었다. {how}" for k in keys if snap.get(k) != cur.get(k)]
+
+
+def carried(ctx, spec, keys, snap):
+    """잠근 절의 변경이 결정 전파인가. carry에 적은 절이나 표 칸("절[n]")은 넘길 때와 같고, 절을 바꾼 커밋은 모두 carry_before
+    상태에 처음 들어가기 전에 결정 문서에 supersedes 줄을 함께 더했어야 한다. 커밋하지 않은 변경은 넘기지 않는다(대회 5ad5376)"""
+    from .records import REC
+    if not (P["decisions_file"] and REC["supersedes"]):
+        return False
+    path, before = ctx["p"]["plan"], ctx["p"].get("first", {}).get(spec["carry_before"], {}).get("ts", float("inf"))
+
+    def part(s, name):
+        m = re.fullmatch(r"(.+?)\[(\d+)\]", name)
+        return body(s.get(name, [])) if not m else [r[int(m.group(2)) - 1:int(m.group(2))] for t in tables(s.get(m.group(1), [])) for r in t]
+
+    def locked(s):
+        return [snapshot(s).get(k) for k in keys]
+    want, newer, newer_rev = [snap.get(k) for k in keys], ctx["s"], None
+    for rev in git("log", "--format=%h", "--", path).splitlines():  # 새 커밋부터 넘길 때의 내용이 나올 때까지 거슬러 간다
+        s = sections(git("show", f"{rev}:{path}"))
+        if locked(s) != locked(newer):
+            added = git("show", "--format=", "-U0", newer_rev, "--", P["decisions_file"]) if newer_rev else ""
+            if (not any(re.search(REC["supersedes"], x[1:]) for x in added.splitlines() if x.startswith("+"))
+                    or float(git("show", "-s", "--format=%ct", newer_rev)) >= before):
+                return False
+        if locked(s) == want:
+            return all(part(s, x) == part(ctx["s"], x) for x in spec["carry"])
+        newer, newer_rev = s, rev
+    return False
 
 
 @check

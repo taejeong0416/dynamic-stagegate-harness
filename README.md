@@ -214,7 +214,7 @@ flowchart LR
 | refs | 절에서 pattern에 맞는 참조가 file에 모두 있다 |
 | paths_exist | 절에 적은 파일 경로가 모두 있다 |
 | reviewed | state에서 받은 검토 뒤 계획 내용이 바뀌지 않았다(판정 경계 절 밖의 숫자는 보지 않는다) |
-| unchanged | state를 넘긴 뒤 그 상태가 쓰는 절이 바뀌지 않았다(sections로 절을, section과 items로 bullet 항목을 고른다) |
+| unchanged | state를 넘긴 뒤 그 상태가 쓰는 절이 바뀌지 않았다(sections로 절을, section과 items로 bullet 항목을 고른다). carry를 주면 결정을 옮겨 적은 커밋이 바꾼 절은 알리고 넘긴다 |
 | test_edits | state를 처음 넘긴 뒤 고치거나 지운 테스트 파일이 section 표에 있다. state가 없으면 계획을 시작한 뒤를 본다 |
 | covers | from 절 표의 첫 칸이 모두 section 절 표의 첫 칸에 있다 |
 | cell_max | 절 표의 column번째 칸이 행마다 max자 이하다. 실험 경로는 후보 표의 이유 칸을 250자로 묶는다 |

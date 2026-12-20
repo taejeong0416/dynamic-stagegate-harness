@@ -1111,7 +1111,44 @@ class MlTest(Repo):
         self.assertIn("다른 계획의 커밋이 줄을 더하기만 했다", out)
         self.assertIn("P001 t: RECORD", out)
 
-    def test_바꾼_값의_옛_값이_기록_자리_밖에_남으면_알린다(self):
+    def test_결정을_옮겨_적은_커밋이_바꾼_잠근_절은_결과_경계가_그대로일_때만_넘긴다(self):
+        self.to_implement()
+        self.implement("x = 7\n")
+        self.assertIn("P001 t: RUN", self.gate("next", "P001", "--review").stdout)
+        self.assertEqual(self.gate("run", "P001", "--eta", "23:59", "--basis", "b").returncode, 0)
+        base = self.git("rev-parse", "HEAD").stdout.strip()
+        blocked = "PLAN를 넘긴 뒤 '결과별 다음 행동'이 바뀌었다"
+
+        def replan(*edits, decision="- 대체하는 결정: 결합 단계로 간다", commit=True, late=False):
+            """RUN에서 계획을 고쳐 커밋하고 REPLAN까지 간 뒤의 next 출력"""
+            self.git("reset", "-q", "--hard", base)
+            self.write("results/early.csv", "x\n")
+
+            def change():
+                self.edit(self.PLAN, *edits)
+                if decision:
+                    self.edit("progress/decisions.md", ("## 결합 단계로 간다\n", f"## 결합 단계로 간다\n\n## 새 결정\n\n{decision}\n"))
+                if commit:
+                    self.commit("docs: 결정 전파", "experiments", "progress")
+            if not late:
+                change()
+            self.assertIn("P001 t: RECORD", self.gate("next", "P001").stdout)
+            self.edit(self.PLAN, ("- log.csv 행:", "- log.csv 행: E001"), ("- 일반 원칙과의 관계:", "- 일반 원칙과의 관계: 맞음"))
+            self.write("progress/ideas.md", "E001\n")
+            r = self.gate("next", "P001")
+            self.assertIn("P001 t: REPLAN", r.stdout, r.stdout + r.stderr)
+            if late:
+                time.sleep(1.1)  # 커밋 시각은 초 단위다
+                change()
+            return self.gate("next", "P001").stdout
+        action = ("| 채택 |", "| 채택하고 결합에 넣음 |")
+        out = replan(action)
+        self.assertNotIn(blocked, out)
+        self.assertIn(blocked, replan(action, decision=""))
+        self.assertIn(blocked, replan(action, commit=False))
+        self.assertIn(blocked, replan(action, late=True))
+        self.assertIn(blocked, replan(action, ("+0.001 이상", "+0.0001 이상")))
+
         self.write("src/cfg.py", "alpha = 0.3\nbeta = 0.35\n")
         self.write("docs/note.md", "가중치 방식은 rank 평균이다\n")
         self.write("progress/decisions.md", "## 결정\n\nalpha 0.3을 0.5로 바꿨다\n")
