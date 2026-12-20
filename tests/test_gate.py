@@ -200,6 +200,28 @@ class InstallTest(Repo):
         self.assertEqual((self.root / ".gate" / "config.toml").read_text(encoding="utf-8"), before)
 
 
+    def test_플러그인이_프로젝트의_엔진보다_새_버전이면_갱신을_권한다(self):
+        def engine():
+            return run([*PY, str(PLUGIN / "hooks" / "run.py"), "engine"], self.root, "{}",
+                       ENV | {"CLAUDE_PROJECT_DIR": str(self.root)}).stdout
+        self.assertEqual(engine(), "")  # 설치하지 않은 프로젝트
+        self.install("service")
+        self.assertEqual(engine(), "")
+        init = self.root / ".gate" / "gatekit" / "__init__.py"
+        version = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+        self.assertIn(f'"{version}"', init.read_text(encoding="utf-8"))
+        init.write_text('__version__ = "0.3.0"\n', encoding="utf-8")
+        self.assertIn(f"엔진은 0.3.0이고 설치된 플러그인은 {version}다", engine())
+        init.write_text('__version__ = "99.0.0"\n', encoding="utf-8")
+        self.assertEqual(engine(), "")
+
+    def test_parts는_버전이_같아도_내용이_바뀐_라이브러리_부품을_알린다(self):
+        self.install("service")
+        self.assertNotIn("내용이 바뀌었다", self.gate("parts").stdout)
+        self.edit(".gate/library/feature/part.toml", ("max_visits = 3", "max_visits = 4"))
+        self.assertIn("라이브러리에서 내용이 바뀌었다(버전은 같다)", self.gate("parts").stdout)
+
+
 class LintTest(Repo):
     def test_조합의_답으로_조립하면_기대_구조가_나오고_lint를_통과한다(self):
         self.setup_harness()

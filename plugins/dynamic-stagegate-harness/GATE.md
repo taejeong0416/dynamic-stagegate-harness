@@ -187,6 +187,8 @@ review 지시문에는 `{plan}`, `{title}`, `{kind}`, `{state}`, `{diff}`, `{con
 
 읽기 명령은 cd, cat, head, tail, ls, wc, grep, rg, cut, echo, du, stat, nl, Get-Content, Select-String과 git add, commit, diff, log, show, status, checkout, restore, blame, grep, ls-files, rev-parse, branch이고, 따옴표 밖의 &&, ||, ;, |로 이을 수 있으며 `2>/dev/null`, `2>&1`만 붙일 수 있다. 다른 리다이렉트, 명령 치환, 배경 실행이 있으면 읽기로 보지 않고, awk, sed, find, xargs는 파일을 쓰거나 명령을 돌릴 수 있어 읽기에서 뺀다.
 
-SessionStart는 진행 중인 계획과 할 일, status_file 절의 항목 머리를 6,000자 안으로 넣는다. hook 출력이 10,000자를 넘으면 Claude Code가 앞 2KB만 넣기 때문이다.
+사용자 입력을 인용한 문장은 대화 기록에서 사용자가 직접 쓴 글과 견준다. 작업 중간에 보낸 메시지도 이번 턴 입력에 들어가고, 작업 알림, 다른 세션의 메시지, skill 본문은 들어가지 않는다.
+
+SessionStart는 진행 중인 계획과 할 일, status_file 절의 항목 머리를 6,000자 안으로 넣는다. hook 출력이 10,000자를 넘으면 Claude Code가 앞 2KB만 넣기 때문이다. 설치된 플러그인의 엔진 버전이 프로젝트의 엔진보다 높으면 갱신도 권한다.
 
 guard와 stop이 막은 기록(guard는 명령 앞 200자 포함), `next`가 통과하지 못한 이유, 막혔던 행동이 통과한 기록은 git 폴더의 gate-events.jsonl에 남아 `diagnose`가 쓴다. 마지막 구조 변경 뒤 끝난 계획이나 guard와 stop이 막은 횟수가 기준을 넘거나, 진행 중인 계획의 검토 fails가 review_fail_cap에 닿았거나, 프로젝트 단계가 바뀌면 SessionStart가 하네스 점검을 권한다. approval이 auto면 에이전트는 묻지 않고 점검해 적용한 뒤 보고한다.

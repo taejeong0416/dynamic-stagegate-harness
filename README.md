@@ -4,7 +4,7 @@
 
 Claude Code 에이전트의 작업을 단계로 나누고 단계마다 넘어가는 조건을 검사하며, 진행 기록을 근거로 그 단계 구조를 고쳐 가는 하네스 플러그인이다.
 
-![version](https://img.shields.io/badge/version-0.3.0-555)
+![version](https://img.shields.io/badge/version-0.4.0-555)
 ![license](https://img.shields.io/badge/license-MIT-555)
 ![python](https://img.shields.io/badge/python-3.11%2B-555)
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-555)
@@ -257,7 +257,7 @@ tests/test_gate.py                    임시 저장소에 설치해 명령과 ho
 tests/combos/                         실제로 돌아 본 조합의 기대 구조(답으로 조립한 결과와 견준다)
 ```
 
-테스트는 저장소 루트에서 `python -X utf8 -m unittest discover tests`로 돌린다.
+테스트는 저장소 루트에서 `python -X utf8 -m unittest discover tests`로 돌린다. 엔진이나 라이브러리를 고쳐 배포할 때는 `plugin.json`의 version과 `gatekit/__init__.py`의 `__version__`을 같은 값으로 올린다. 버전이 같으면 플러그인 갱신이 새 내용을 받지 않고, SessionStart도 프로젝트의 엔진이 오래됐다고 알리지 못한다.
 
 설치한 프로젝트의 `.gate/`에는 parts/(쓰는 부품), local.toml(고정 질문의 답과 덮어쓰기), parts.lock(부품 버전과 해시), config.toml(조립한 지금 구조), history/(앞 구조 버전), library/(부품 라이브러리), proposals/(제안서와 진단), state-archive.jsonl(보관한 닫힌 계획), scorecard.json(접어 둔 부품 성적), PROFILE.md(목적), state.json(계획 상태), GATE.md가 들어간다.
 

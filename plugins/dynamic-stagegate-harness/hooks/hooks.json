@@ -4,7 +4,8 @@
     "SessionStart": [
       {
         "hooks": [
-          {"type": "command", "command": "python", "args": ["-X", "utf8", "${CLAUDE_PLUGIN_ROOT}/hooks/run.py", "session"], "timeout": 30}
+          {"type": "command", "command": "python", "args": ["-X", "utf8", "${CLAUDE_PLUGIN_ROOT}/hooks/run.py", "session"], "timeout": 30},
+          {"type": "command", "command": "python", "args": ["-X", "utf8", "${CLAUDE_PLUGIN_ROOT}/hooks/run.py", "engine"], "timeout": 30}
         ]
       }
     ],

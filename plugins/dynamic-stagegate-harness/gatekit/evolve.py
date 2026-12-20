@@ -220,6 +220,8 @@ def parts_report():
             notes.append("프로젝트에서 고침")
         if src and src.get("version", 1) > p.get("version", 1):
             notes.append(f"라이브러리에 v{src['version']}이 있다")
+        elif src and locked.get(p["name"], {}).get("from") not in (None, src["_hash"]):
+            notes.append("라이브러리에서 내용이 바뀌었다(버전은 같다)")
         if p.get("applies_when") and not PT.holds(p["applies_when"], ROOT, answers):
             notes.append(f"조건이 거짓이 됐다({PT.fmt_cond(p['applies_when'])}). 제거 제안서를 검토한다")
         out.append(f"- {p['name']} v{p.get('version', 1)} ({p.get('origin', 'library')}): {p.get('description', '')}"

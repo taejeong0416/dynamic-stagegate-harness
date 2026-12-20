@@ -19,7 +19,7 @@ argument-hint: "[update]"
 | 질문 | 키 | 답 |
 |---|---|---|
 | 이 저장소에서 하는 일 | work | experiment(지표로 비교하는 실험), service(서비스나 라이브러리 코드), agent(에이전트, 프롬프트) |
-| 혼자 만드는 앱인가(work가 service일 때만 묻는다) | solo | yes, no. yes면 feature, bugfix, test-first, diff-review 대신 solo 부품의 work(PLAN, IMPLEMENT, RECORD)와 chore만 쓴다. 계획은 검토자 없이 절 검사만 받고, IMPLEMENT를 넘길 때 테스트 명령과 계획에서 쓴 요구사항, 수용 기준, 범위 밖이 그대로인지 본다. 혼자 만드는 작은 앱 저장소면 yes를 권한다 |
+| 혼자 만드는 앱인가(work가 service일 때만 묻는다) | solo | yes, no. yes면 feature, bugfix, test-first, diff-review 대신 solo 부품의 work(PLAN, IMPLEMENT, RECORD)와 chore만 쓴다. 계획은 검토자 없이 절 검사만 받고, IMPLEMENT를 넘길 때 테스트 명령과 계획에서 쓴 요구사항, 수용 기준, 범위 밖이 그대로인지 본다. 혼자 만드는 작은 앱이나 만들어서 한번 보는 시제품이면 yes를 권한다 |
 | 오래 걸리는 실행을 어디서 돌리는가 | run | local, remote |
 | 산출물을 밖으로 내보내는가(제출, 배포, 릴리스) | ships | yes, no |
 | 테스트 명령이 있는가 | tests | yes, no |
