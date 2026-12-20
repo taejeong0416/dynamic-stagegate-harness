@@ -29,13 +29,16 @@ CLI_SEG = re.compile(r"^\s*(python3?|py)(\s+-X\s+utf8)?\s+\.gate/gate\.py\b")
 READ_SEG = re.compile(r"^\s*(cd|cat|type|head|tail|ls|dir|wc|grep|rg|findstr|cut|echo|du|stat|nl|Get-Content"
                       r"|Get-ChildItem|Select-String|Measure-Object|Select-Object"
                       r"|git(?:\s+-C\s+" + ARG + r")?\s+(add|commit|diff|log|show|status|checkout|restore|blame|grep"
-                      r"|ls-files|rev-parse|branch))\b")
+                      r"|ls-files|rev-parse|branch|reset|check-ignore))\b")
 DROP_REDIR = re.compile(r"\s(?:2>\s*/dev/null|2>&1|2>\s*\$null)(?=[\s;&|]|$)")  # 오류 출력을 버리는 리다이렉트만 허용
 STATE_TOUCH = re.compile(r"\.gate/state\.json|\.gate/gate\.py|import\s+gatekit|from\s+gatekit|gate\.lock")
 HOOK_OFF = re.compile(r"--no-verify\b|\bgit\b[^;&|\n]*\bcommit\b[^;&|\n]*\s-[a-zA-Z]*n[a-zA-Z]*\b"
                       r"|core\.hooksPath(?!\s+\.githooks(\s|$))|disableAllHooks")
 # 커밋 메시지 인자. 메시지 속 단어를 -n으로 잘못 읽지 않게 검사 전에 뺀다
 MSG_ARG = re.compile(r"(\s(?:-[a-zA-Z]*m|--message)(?:\s+|=))(?:\"[^\"]*\"|'[^']*')")
+# 검사 전에 빼는 부분: hooksPath 값을 읽기만 하는 명령과 cat으로 문서에 적는 heredoc 본문(I-KIT에서 막힌 세 번이 모두 이 오탐이었다)
+HOOK_READ = re.compile(r"\bgit\s+config\s+(?:--get\s+)?core\.hooksPath(?=\s*(?:$|[\n;|&)]|2>))"
+                       r"|\bcat\b[^\n|;&]*<<-?\s*(['\"]?)(\w+)\1[^\n|;&]*\n.*?\n[ \t]*\2(?=\n|$)", re.S)
 INCIDENT = re.compile(r"\bincident\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
 APPROVED = re.compile(r"\.gate/gate\.py\s+(?:next|back)\b[^;&|\n]*?--approved\s+(?:\"([^\"]*)\"|'([^']*)')")
 DELEGATE = re.compile(r"\.gate/gate\.py\s+(delegate|feedback)\b[^;&|\n]*?--quote\s+(?:\"([^\"]*)\"|'([^']*)')")
@@ -73,9 +76,10 @@ def protected_path(t):
     return is_protected(t) or is_protected(d) or any(g.startswith(d) for g in P["protected"])
 
 
-def split_cmd(cmd):
+def split_cmd(cmd, units=False):
     """따옴표 밖의 &&, ||, ;, |로 나눈 조각. 따옴표 밖 리다이렉트(오류 출력 버리기 제외), 명령 치환, 배경 실행,
-    줄바꿈이나 큰따옴표 안 명령 치환이 있으면 None"""
+    줄바꿈이나 큰따옴표 안 명령 치환이 있으면 None. units면 파이프로 이은 명령은 한 조각으로 두고 줄바꿈에서 나누며,
+    리다이렉트와 치환은 조각에 남긴다"""
     cmd = DROP_REDIR.sub(" ", cmd)
     segs, cur, q, i = [], "", None, 0
     while i < len(cmd):
@@ -83,16 +87,16 @@ def split_cmd(cmd):
         if q:
             if c == q:
                 q = None
-            elif q == '"' and (c == "`" or two == "$("):
+            elif q == '"' and (c == "`" or two == "$(") and not units:
                 return None
             cur, i = cur + c, i + 1
         elif c in "\"'":
             q, cur, i = c, cur + c, i + 1
         elif two in ("&&", "||"):
             segs, cur, i = segs + [cur], "", i + 2
-        elif c in ";|":
+        elif c in (";\n" if units else ";|"):
             segs, cur, i = segs + [cur], "", i + 1
-        elif c in "<>`&\n" or two == "$(":
+        elif c == "&" or (not units and (c in "<>`\n" or two == "$(")):
             return None
         else:
             cur, i = cur + c, i + 1
@@ -106,13 +110,27 @@ def is_read(cmd):
 
 
 def state_safe(cmd, state_rel=".gate/state.json"):
-    """읽기 명령과 gate 명령만 이은 명령인가. 상태 파일을 쓰는 길은 gate 명령뿐이다. 본문에 gate나 상태 파일 이름이 한 번도
-    나오지 않는 Python heredoc은 상태를 다루지 않는 단계로 보고 이을 수 있다(문서를 고치는 heredoc과 gate 명령을 이었다가 막힌
-    일이 대회 하네스의 마지막 harness: 커밋 뒤 막힘 15번 중 9번이었다)"""
+    """상태를 다루는 조각이 모두 읽기 명령과 gate 명령인가. 상태 파일을 쓰는 길은 gate 명령뿐이다. 본문에 gate나 상태 파일
+    이름이 한 번도 나오지 않는 Python heredoc은 상태를 다루지 않는 단계로 보고 이을 수 있다(문서를 고치는 heredoc과 gate 명령을
+    이었다가 막힌 일이 대회 하네스의 마지막 harness: 커밋 뒤 막힘 15번 중 9번이었다). 혼자 실행하면 통과할 무관한 명령(npx tsc,
+    df)도 이을 수 있다. 다만 .gate로 폴더를 옮길 수 있는 명령에서는 무엇을 쓰는지 이름에 드러나지 않으므로 모든 조각을 본다"""
     keep = re.compile(r"gate|" + re.escape(state_rel), re.I)
-    segs = split_cmd(HEREDOC.sub(lambda m: m.group(0) if keep.search(m.group(4)) else f"{NO_STATE} ; ", cmd))
-    return bool(segs) and all(READ_SEG.match(s) or CLI_SEG.match(s) or RM_CACHED.match(s) or s.strip() == NO_STATE
-                              for s in segs)
+    units = split_cmd(HEREDOC.sub(lambda m: m.group(0) if keep.search(m.group(4)) else f"{NO_STATE} ; ", cmd), units=True)
+    if not units:
+        return False
+    name = re.compile(r"(?<![a-z])gate|\.githooks|" + re.escape(Path(state_rel).name), re.I)
+
+    def touches(u):
+        bare = QUOTED.sub(lambda m: "" if m.group(0)[0] == "'" else m.group(0), u)  # 작은따옴표 안은 셸이 펼치지 않는다
+        return name.search(u) or RUNNER.search(u) or re.search(r"[$`*?\[~]", bare)
+    moved = any(CD_SEG.match(u) and touches(u) for u in units)
+    return all((not moved and not touches(u)) or all(READ_SEG.match(s) or CLI_SEG.match(s) or RM_CACHED.match(s)
+                                                    or s.strip() == NO_STATE for s in split_cmd(u) or [""]) for u in units)
+
+
+CD_SEG = re.compile(r"^[\s({]*(cd|chdir|pushd|sl|Set-Location|Push-Location)\b", re.I)
+# 무엇을 쓰는지 명령에 드러나지 않는 프로그램
+RUNNER = re.compile(r"(?i)(?<![\w./-])(python3?|py|node|perl|ruby|bash|sh|pwsh|powershell|eval|iex|xargs|source)(?![\w./-])")
 
 
 # 색인에서만 지우는 git rm. 엔진 복사본과 상태 파일을 .gitignore에 넣은 뒤 추적을 끊을 때 쓴다(메디테이블 2026-11-19)
@@ -122,6 +140,15 @@ RM_CACHED = re.compile(r"^\s*git(?:\s+-C\s+" + ARG + r")?\s+rm\b(?=(?:[^\"']|\"[
 HEREDOC = re.compile(r"\b(python3?|py)(\s+-X\s+utf8)?\s+-\s+<<\s*'?(\w+)'?\n(.*?)\n\3(?:\n|$)", re.S)
 HEREDOC_BODY = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2(?=\n|$)", re.S)
 NO_STATE = "__gate_heredoc__"  # 상태를 다루지 않는 heredoc 자리. 실제 명령이 이 이름일 수 없다
+
+
+def local_paths(cmd, root):
+    """저장소의 절대 경로를 상대 경로로, 따옴표로 묶은 .gate/gate.py를 묶지 않은 꼴로 바꾼다. 같은 명령은 같은 검사를 받게 한다"""
+    r = root.as_posix()
+    forms = [r] + ([f"/{r[0]}{r[2:]}"] if r[1:2] == ":" else [])
+    cmd = re.sub(r"(?i)(?<![\w/])(?:" + "|".join(map(re.escape, forms)) + r")(/(?=[\w.])|(?![\w.-]))",
+                 lambda m: "" if m.group(1) else ".", cmd)
+    return re.sub(r"([\"'])(\.gate/gate\.py)\1", r"\2", cmd)
 
 
 def emit(obj):
@@ -216,13 +243,14 @@ def guard(inp):
         return
     if tool not in ("Bash", "PowerShell"):
         return
-    cmd = CMD = ti.get("command", "").replace("\\", "/")
+    CMD = ti.get("command", "").replace("\\", "/")
+    cmd = local_paths(CMD, ROOT)
     KEY = f"cmd:{cmd[:200]}"
     from .core import CFG
     for g in CFG["guard"]:  # 부품이 정한 막을 명령
         if re.search(g["pattern"], cmd):
             deny(g["reason"], g.get("part", ""))
-    if HOOK_OFF.search(MSG_ARG.sub(r"\1", cmd)):
+    if HOOK_OFF.search(MSG_ARG.sub(r"\1", HOOK_READ.sub(" ", cmd))):
         deny("git hook이나 Claude Code hook을 끄거나 우회하는 명령은 막는다.")
     paths = cmd_paths(cmd, ROOT)
     if (STATE_TOUCH.search(cmd) or state_rel in cmd or state_rel in paths) and not state_safe(cmd, state_rel):
@@ -364,8 +392,8 @@ def result_text(x):
 
 def typed(d):
     """사용자가 직접 쓴 글. 아니면 빈 글. 턴 중간에 보낸 메시지는 user 행이 아니라 queued_command attachment로 남는다.
-    도구 결과, hook 피드백, 작업 알림, 다른 세션의 메시지, skill 본문 같은 메타 행, 중단 표시는 뺀다"""
-    if d.get("isSidechain") or d.get("isMeta"):
+    도구 결과, hook 피드백, 작업 알림, 다른 세션의 메시지, skill 본문 같은 메타 행, 중단 표시, 대화 압축 요약은 뺀다"""
+    if d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
         return ""
     src = d
     if d.get("type") == "attachment":
@@ -419,7 +447,8 @@ def read_transcript(path, launch, bg_exec=None, session=None):
 
     def is_prompt(d):
         c = d["message"]["content"]
-        if d.get("isMeta") and not d.get("origin"):  # skill 본문, 이미지 정보처럼 턴 중간에 붙는 행
+        # skill 본문, 이미지 정보, 대화 압축 요약처럼 턴 중간에 붙는 행
+        if d.get("isCompactSummary") or (d.get("isMeta") and not d.get("origin")):
             return False
         return d["type"] == "user" and (isinstance(c, str) or not any(x.get("type") == "tool_result" for x in c)) \
             and not text_of(d).startswith("Stop hook feedback")

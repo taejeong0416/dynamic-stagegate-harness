@@ -1749,6 +1749,29 @@ class GuardTest(Repo):
                     "python -X utf8 .gate/gate.py status && python -c \"import json\""):
             self.assertIsNotNone(self.guard("Bash", command=cmd), cmd)
 
+    def test_상태와_무관한_명령은_gate_명령과_이을_수_있고_폴더를_옮긴_뒤의_쓰기는_막는다(self):
+        root, gate = self.root.as_posix(), "python -X utf8 .gate/gate.py status"
+        for cmd in (f"npx tsc --noEmit; {gate}", f"cd src && df -h && cd .. && {gate}", f"sed -n '1,$p' docs/a.md\n{gate}",
+                    f"npm test > out.log 2>&1; {gate} | head", f"Set-Location {root}; {gate}",
+                    f'python -X utf8 "{root}/.gate/gate.py" status', f"cd {root} && npx tsc && {gate}",
+                    "git add .gate && git reset -q .gate/state.json; curl -s localhost:8081"):
+            self.assertIsNone(self.guard("Bash", command=cmd), cmd)
+        for cmd in ("cd .gate && rm state.json", f"{gate}; cd .gate; rm -rf .", f"{gate}; cd .g* && rm -rf .",
+                    f"(cd .gate && rm -r parts); {gate}", "ls .gate/state.json | xargs rm", "f=.gate/state.json; rm $f",
+                    "cd .gate && rm st*", f"{gate}; rm .githooks/pre-commit", f"rm {root}/.gate/state.json; ls",
+                    f"{gate}\nrm .gate/state.json", f"{gate} && bash x.sh", f"npx tsc & {gate}",
+                    f"rm \"it's\" $f 'x'; {gate}", f"echo 1 > {root}/src/a.py"):
+            self.assertIsNotNone(self.guard("Bash", command=cmd), cmd)
+
+    def test_hook_설정을_읽거나_문서에_적는_명령은_우회로_보지_않는다(self):
+        for cmd in ("git config core.hooksPath; ls", "git config --get core.hooksPath 2>/dev/null || true",
+                    "cat >> docs/a.md <<'E'\ncore.hooksPath와 --no-verify\nE\nls"):
+            self.assertIsNone(self.guard("Bash", command=cmd), cmd)
+        for cmd in ("git config core.hooksPath x", "git config --unset core.hooksPath", "git -c core.hooksPath= commit -m x",
+                    "git commit --no-verify -m x", "cat <<'E' | bash\ngit commit --no-verify\nE",
+                    "cat > a <<'E'\nx\nE\ngit commit -n -m x"):
+            self.assertIsNotNone(self.guard("Bash", command=cmd), cmd)
+
     def test_glob으로_가리킨_상태_파일과_엔진_폴더를_다루는_셸_명령을_막는다(self):
         for cmd in ("python -c \"import json\" .gate/state*.json", "rm .gate/st?te.json", "cp -r .gate/gatekit /tmp/e",
                     "rm .gate/gatekit/core.py", "python -c \"open('.gate/gatekit/core.py', 'w')\"", "rm -rf .gate",
@@ -1887,6 +1910,9 @@ class GuardTest(Repo):
         self.assertTrue(ok(queued("이건 알아서 정해")))
         self.assertTrue(ok(said, skill))  # skill 본문이 붙어도 같은 턴이다
         self.assertFalse(ok(said, {"type": "user", "message": {"content": "다음 거 해"}}))
+        summary = {"type": "user", "isCompactSummary": True, "message": {"content": "앞 요약: 이건 알아서 정해"}}
+        self.assertFalse(ok(summary))  # 대화 압축 요약은 사용자가 쓴 글이 아니고 턴을 나누지도 않는다
+        self.assertTrue(ok(said, {**summary, "message": {"content": "요약"}}))
         self.assertFalse(ok(queued("이건 알아서 정해", kind="peer")))
         self.assertFalse(ok(queued("이건 알아서 정해", kind="task-notification", mode="task-notification")))
         self.assertFalse(ok({**said, "isMeta": True, "origin": {"kind": "peer"}}))
