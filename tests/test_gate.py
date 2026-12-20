@@ -1390,7 +1390,7 @@ class FeatureTest(Repo):
             self.edit("plans/P001.md", (old, new))
         out = self.gate("next", "P001", "--review").stdout
         self.assertIn("SPEC 검토가 연달아 3번 FAIL했다", out)
-        self.assertIn("abandon하고 start --from P001로 잇는다", out)
+        self.assertIn("위 지적만 고쳐서 다시 넘긴다", out)
         self.assertIn("적용하고 바꾼 것을 보고한다", out)  # approval 기본값 auto는 묻지 않는다
         r = run([*PY, str(PLUGIN / "hooks" / "run.py"), "session"], self.root, "{}",
                 ENV | {"CLAUDE_PROJECT_DIR": str(self.root)})
@@ -1402,6 +1402,37 @@ class FeatureTest(Repo):
         rev = json.loads((self.root / ".gate" / "state.json").read_text(encoding="utf-8"))["plans"]["P001"]["review"]
         self.assertEqual((rev["SPEC"]["fails"], rev["SPEC"]["calls"]), (0, 4))
         self.assertNotIn("연달아", self.gate("diagnose").stdout)
+
+    def test_연달아_FAIL한_뒤의_검토는_앞_지적만_보고_새로_찾은_지적은_알리고_넘긴다(self):
+        self.gate("start", "--kind", "feature", "--title", "f")
+        self.edit("plans/P001.md", ("## 요구사항\n", "## 요구사항\n\nok를 둔다.\n"),
+                  ("| 기준 | 확인 방법 |\n|---|---|", "| 기준 | 확인 방법 |\n|---|---|\n| ok가 있다 | 새 테스트 |"),
+                  ("## 범위 밖\n", "## 범위 밖\n\n없음\n"))
+        self.reviewer_says(False, ["[참고] 경계 사례가 없다"])
+        for _ in range(3):  # 세 번까지는 참고로 적어도 막는다
+            self.assertEqual(self.gate("next", "P001", "--review").returncode, 1)
+            self.assertNotIn("앞 검토 지적이 고쳐졌는지만 판정", self.prompts()[-1])
+        self.reviewer_says(False, ["[결함] 확인 방법이 없다", "[참고] 다른 경계 사례"])
+        self.assertEqual(self.gate("next", "P001", "--review").returncode, 1)
+        self.assertIn("앞 검토 지적이 고쳐졌는지만 판정", self.prompts()[-1])
+        self.reviewer_says(False, ["[참고] 또 다른 경계 사례"])
+        out = self.gate("next", "P001", "--review").stdout
+        self.assertIn("앞 검토 지적: [결함] 확인 방법이 없다", self.prompts()[-1])
+        self.assertNotIn("다른 경계 사례", self.prompts()[-1])
+        self.assertIn("SPEC 검토에 참고 지적만 남아 넘겼다: [참고] 또 다른 경계 사례", out)
+        self.assertIn("P001 f: PLAN", out)
+
+    def test_PLAN에서_고친_수용_기준은_SPEC으로_돌아가지_않고_PLAN_검토를_받는다(self):
+        self.feature_to_test()
+        self.edit("plans/P001.md", ("ok를 둔다.", "no를 둔다."))
+        self.assertIn("SPEC를 넘긴 뒤 '요구사항'이 바뀌었다", self.gate("next", "P001").stdout)
+        self.edit("plans/P001.md", ("no를 둔다.", "ok를 둔다."), ("| ok가 있다 |", "| ok가 하나 있다 |"))
+        self.assertIn("PLAN를 넘긴 뒤 '수용 기준'이 바뀌었다", self.gate("next", "P001").stdout)
+        self.gate("back", "P001", "PLAN", "--why", "w", "--defect", "plan")
+        self.assertIn("P001 f: TESTFIRST", self.gate("next", "P001", "--review").stdout)
+        self.assertIn("P001 f: IMPLEMENT", self.gate("next", "P001").stdout)
+        self.assertIn("P001 f: TEST", self.gate("next", "P001").stdout)
+        self.assertNotIn("바뀌었다", self.gate("next", "P001").stdout)
 
     def test_통과한_계획을_고치면_통과한_원문과의_diff로_바뀐_곳만_다시_본다(self):
         self.feature_to_test()

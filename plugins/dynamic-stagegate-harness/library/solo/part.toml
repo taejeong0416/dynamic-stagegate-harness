@@ -1,6 +1,6 @@
 name = "solo"
 description = "혼자 만드는 앱의 작업 경로(work). 계획을 먼저 쓰고, 구현하고, 기록한다"
-version = 1
+version = 2
 origin = "library"
 applies_when = {answer = {work = "service", solo = "yes"}}
 

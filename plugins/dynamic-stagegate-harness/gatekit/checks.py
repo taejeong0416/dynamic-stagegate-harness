@@ -667,6 +667,11 @@ FIRST_REVIEW = " 이번 검토에서 빠진 것을 모두 한 번에 낸다. 다
 RE_REVIEW = (" 이 검토는 재검토다. (1) 앞 검토 지적이 고쳐졌는지와 (2) 고치며 바뀐 내용에서 생긴 문제를 본다. 앞 검토 때 이미 "
              "있던 내용에는 새 지적을 내지 않는다. 다만 누수, 판정 기준이나 결과별 다음 행동의 오류, 근거 없는 값을 근거 있는 "
              "것처럼 적은 것처럼 결과 해석을 바꿀 결함은 낸다.")
+# review_fail_cap번 연달아 FAIL한 뒤의 검토. 고칠 때마다 새 지적이 나와 끝나지 않는 일을 막는다(I-KIT P011, P014, P015의 RECORD)
+NOTE = "[참고]"
+CLOSE_REVIEW = (" 이 검토는 연달아 FAIL한 뒤의 재검토다. 앞 검토 지적이 고쳐졌는지만 판정하고, 고쳐지지 않은 지적은 다시 낸다. 새로 "
+                f"찾은 문제는 뒤에서 정하는 표시 대신 맨 앞에 {NOTE}를 붙인다. 다만 누수, 판정 기준이나 결과별 다음 행동의 오류, 근거 "
+                "없는 값을 근거 있는 것처럼 적은 것처럼 결과 해석을 바꿀 결함은 새로 찾았어도 [결함]으로 낸다.")
 # 통과한 계획을 고쳐 다시 받는 검토(대회 하네스에서 back으로 PLAN에 온 16번이 모두 첫 검토를 다시 받았다)
 CHANGE_REVIEW = (" 이 검토는 앞 검토를 통과한 계획을 고친 뒤의 검토다. 통과한 원문과의 diff {diff}를 먼저 읽고, 바뀐 내용 자체의 "
                  "문제와 그 변경 때문에 계획의 다른 절과 맞지 않게 된 곳만 본다. 바뀌지 않은 내용에는 결과 해석을 바꿀 결함만 낸다.")
@@ -717,8 +722,11 @@ def review_check(ctx, st):
     prompt = st["review"].format(**fields)
     passed = git_path(f"gate-review/{ctx['pid']}-{state}-passed.md")
     passed.parent.mkdir(parents=True, exist_ok=True)
+    cap = ctx["cfg"]["project"].get("review_fail_cap", 0)
+    closing = bool(rev) and not rev["pass"] and cap and rev.get("fails", 0) >= cap
     if rev and not rev["pass"] and rev.get("missing"):
-        prompt += RE_REVIEW + " 앞 검토 지적: " + " / ".join(rev["missing"])
+        prompt += (CLOSE_REVIEW if closing else RE_REVIEW) + " 앞 검토 지적: " + " / ".join(
+            m for m in rev["missing"] if not m.lstrip().startswith(NOTE))
     elif rev and rev["pass"] and not same and not rev.get("exempt") and passed.exists():
         f = git_path(f"gate-review/{ctx['pid']}-{state}-change.diff")
         f.write_text("\n".join(difflib.unified_diff(passed.read_text(encoding="utf-8").splitlines(), text.splitlines(),
@@ -729,10 +737,13 @@ def review_check(ctx, st):
     result, meta = call_reviewer(prompt, model, ctx["cfg"])
     calls, spent = (rev or {}).get("calls", 1 if rev else 0), (rev or {}).get("spent", (rev or {}).get("cost") or 0)
     tags = {k: (rev or {}).get(k, 0) + sum(m.lstrip().startswith(t) for m in result["missing"]) for k, t in TAGS.items()}
-    if (not result["pass"] and result["missing"] and ctx["cfg"]["review"].get("formats_block", True) is False
-            and all(m.lstrip().startswith(TAGS["formats"]) for m in result["missing"])):
-        result = {"pass": True, "missing": result["missing"]}  # [review] formats_block = false면 형식 지적만으로는 막지 않는다
-        ctx.setdefault("notes", []).append(f"{state} 검토에 형식 지적만 남아 넘겼다: " + " / ".join(result["missing"]))
+    # [review] formats_block = false면 형식 지적만으로, 연달아 FAIL한 뒤에는 새로 찾은 지적만으로 막지 않는다
+    soft = {t: name for t, name, on in ((TAGS["formats"], "형식", ctx["cfg"]["review"].get("formats_block", True) is False),
+                                        (NOTE, "참고", closing)) if on}
+    if not result["pass"] and result["missing"] and all(m.lstrip().startswith(tuple(soft)) for m in result["missing"]):
+        result = {"pass": True, "missing": result["missing"]}
+        names = [name for t, name in soft.items() if any(m.lstrip().startswith(t) for m in result["missing"])]
+        ctx.setdefault("notes", []).append(f"{state} 검토에 {', '.join(names)} 지적만 남아 넘겼다: " + " / ".join(result["missing"]))
     fails = 0 if result["pass"] else (rev.get("fails", 0) if rev and not rev["pass"] else 0) + 1  # 연달아 FAIL한 수
     p.setdefault("review", {})[state] = {"pass": bool(result["pass"]), "hash": plan_hash(text, ctx["cfg"]),
                                          "missing": result["missing"], "at": now(), **meta, "calls": calls + 1, "fails": fails,
