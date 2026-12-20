@@ -72,9 +72,26 @@ def open_plans(gate_dir):
     try:
         proj = tomllib.loads((gate_dir / "config.toml").read_text(encoding="utf-8")).get("project", {})
         state = json.loads((gate_dir.parent / proj.get("state_file", ".gate/state.json")).read_text(encoding="utf-8"))
+        shared = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in (gate_dir / "plans").glob("*.json")}
     except (OSError, ValueError):
         return []
-    return [pid for pid, p in state.get("plans", {}).items() if p.get("state") not in ("DONE", "ABANDONED")]
+    plans = state.get("plans", {}) | {k: p for k, p in shared.items() if p.get("owner") == state.get("me")}
+    return [pid for pid, p in plans.items() if p.get("state") not in ("DONE", "ABANDONED")]
+
+
+def write_state(target):
+    """상태 파일이 없으면 만든다. 저장소를 새로 받은 곳에서는 지금 구조를 여기서 적용한 때부터 센다. 파일 경로와 새로 만들었는지"""
+    cfg = tomllib.loads((target / ".gate" / "config.toml").read_text(encoding="utf-8"))
+    state = target / cfg.get("project", {}).get("state_file", ".gate/state.json")
+    if not state.exists():
+        stages = cfg.get("stages", [])
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=target, capture_output=True,
+                              text=True).stdout.strip()
+        harness = {"version": cfg.get("version", 1), "adopted": "설치", "at": time.strftime("%Y-%m-%dT%H:%M"),
+                   "ts": time.time(), "commit": head, "stage": stages[0]["n"] if stages else None}
+        state.write_text(json.dumps({"stage": harness["stage"], "plans": {}, "harness": harness}, ensure_ascii=False,
+                                    indent=2) + "\n", encoding="utf-8")
+    return state
 
 
 def check_githooks(target):
@@ -145,6 +162,7 @@ def main():
         before = engine_hash(gate_dir / "gatekit")
         copy_engine(gate_dir)
         write_githooks(target)
+        write_state(target)
         busy = open_plans(gate_dir)
         if busy and engine_hash(gate_dir / "gatekit") != before:
             print(f"경고: 진행 중인 계획 {', '.join(busy)}는 구조 버전은 그대로 쓰지만 검사 코드가 바뀐 엔진으로 넘어간다. "
@@ -182,17 +200,8 @@ def main():
         (gate_dir / "local.toml").write_text(local_text(local, answers), encoding="utf-8")
         (gate_dir / "config.toml").write_text(PT.dumps(cfg, PT.HEAD), encoding="utf-8")
         PT.write_lock(gate_dir, PT.load_parts(gate_dir / "parts"))
-    cfg = tomllib.loads((gate_dir / "config.toml").read_text(encoding="utf-8"))
-    proj = cfg.get("project", {})
-    state = target / proj.get("state_file", ".gate/state.json")
-    if not state.exists():
-        stages = cfg.get("stages", [])
-        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=target, capture_output=True,
-                              text=True).stdout.strip()
-        harness = {"version": cfg.get("version", 1), "adopted": "설치", "at": time.strftime("%Y-%m-%dT%H:%M"),
-                   "ts": time.time(), "commit": head, "stage": stages[0]["n"] if stages else None}
-        state.write_text(json.dumps({"stage": harness["stage"], "plans": {}, "harness": harness}, ensure_ascii=False,
-                                    indent=2) + "\n", encoding="utf-8")
+    proj = tomllib.loads((gate_dir / "config.toml").read_text(encoding="utf-8")).get("project", {})
+    state = write_state(target)
     (target / proj.get("plans_dir", "plans")).mkdir(parents=True, exist_ok=True)
     write_githooks(target)
     print("\n하네스를 설치했다. 다음 순서로 마무리한다.")

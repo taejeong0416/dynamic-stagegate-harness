@@ -6,7 +6,7 @@
 import json
 import re
 
-from .core import CFG, CLOSED, GATE_DIR, P, ROOT, bullets, sections
+from .core import CFG, CLOSED, GATE_DIR, P, PLAN_STATE, ROOT, bullets, plan_states, sections
 
 ARCHIVE = GATE_DIR / "state-archive.jsonl"
 DEFAULTS = {
@@ -40,7 +40,8 @@ def archived():
 
 
 def all_plans(flow):
-    return archived() | flow["plans"]
+    """보관한 계획과 동료의 계획까지 모두"""
+    return archived() | (plan_states() if PLAN_STATE.is_dir() else {}) | flow["plans"]
 
 
 def closed_at(p):
@@ -51,7 +52,8 @@ def settle(flow):
     """닫힌 계획 가운데 오래된 것을 보관 파일로 옮기고 색인을 다시 쓴다. 옮긴 번호 목록"""
     closed = sorted((pid for pid, p in flow["plans"].items() if p["state"] in CLOSED),
                     key=lambda pid: closed_at(flow["plans"][pid]))
-    moved = closed[:max(0, len(closed) - REC["keep_closed"])]
+    # 함께 쓰는 저장소는 계획마다 파일이 따로라 옮기지 않는다. 한 보관 파일에 덧붙이면 사람마다 충돌한다
+    moved = [] if P["shared"] else closed[:max(0, len(closed) - REC["keep_closed"])]
     if moved:
         with open(ARCHIVE, "a", encoding="utf-8", newline="\n") as f:
             for pid in moved:
@@ -121,7 +123,7 @@ def write_index(flow):
         cells = [bullets(s.get(sec, [])).get(item, "").replace("|", "/") for sec, item in items]
         cells.append(feature_of(texts[pid]))
         lines[pid] = (f"| {pid} | {p['title'].replace('|', '/')} | {p['kind']} | {'끝남' if p['state'] == 'DONE' else '그만둠'} | "
-                      f"{p['entered'][p['state']]['at'][:10]} | " + " | ".join(cells) + (" |" if items else ""))
+                      f"{p['entered'][p['state']]['at'][:10]} | " + " | ".join(cells) + " |")
     rows += [line for _, line in sorted(lines.items())]
     out = ROOT / REC["index"]
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -156,13 +158,13 @@ def item_ids(text):
 
 def cited(text, cfg=None):
     """문서가 인용한 참조: 계획 번호와 [review] cite 패턴에 맞는 것"""
-    pats = [re.escape(P["plan_prefix"]) + r"\d{3}"] + list((cfg or CFG)["review"].get("cite", []))
+    pats = [re.escape(P["plan_prefix"]) + r"\d{3,}"] + list((cfg or CFG)["review"].get("cite", []))
     return {m.group(0) for pat in pats for m in re.finditer(rf"(?<![A-Za-z0-9]){pat}(?![A-Za-z0-9])", text)}
 
 
 def resolves(ref, flow, ledger_text):
     """참조가 풀리는가. 계획 번호는 계획 기록이나 계획 파일이 있으면, 그 밖의 참조는 ledger 문서에 있으면 풀린다"""
-    if re.fullmatch(re.escape(P["plan_prefix"]) + r"\d{3}", ref):
+    if re.fullmatch(re.escape(P["plan_prefix"]) + r"\d{3,}", ref):
         return ref in all_plans(flow) or (ROOT / P["plans_dir"] / f"{ref}.md").exists()
     return ref in ledger_text
 

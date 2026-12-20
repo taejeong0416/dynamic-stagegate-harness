@@ -20,6 +20,7 @@ argument-hint: "[update]"
 |---|---|---|
 | 이 저장소에서 하는 일 | work | experiment(지표로 비교하는 실험), service(서비스나 라이브러리 코드), agent(에이전트, 프롬프트) |
 | 혼자 만드는 앱인가(work가 service일 때만 묻는다) | solo | yes, no. yes면 feature, bugfix, test-first, diff-review 대신 solo 부품의 work(PLAN, IMPLEMENT, RECORD)와 chore만 쓴다. 계획은 검토자 없이 절 검사만 받고, IMPLEMENT를 넘길 때 테스트 명령과 계획에서 쓴 요구사항, 수용 기준, 범위 밖이 그대로인지 본다. 혼자 만드는 작은 앱이나 만들어서 한번 보는 시제품이면 yes를 권한다 |
+| 여러 사람이 각자 하네스를 쓰는 저장소인가 | team | yes, no. yes면 계획 상태를 계획마다 파일로 나눠 git으로 추적하고 계획 번호 구간을 사람마다 나눈다. 커밋 작성자가 여러 명이어도 하네스를 한 사람만 쓰면 no다 |
 | 오래 걸리는 실행을 어디서 돌리는가 | run | local, remote |
 | 산출물을 밖으로 내보내는가(제출, 배포, 릴리스) | ships | yes, no |
 | 테스트 명령이 있는가 | tests | yes, no |
@@ -33,6 +34,7 @@ argument-hint: "[update]"
    [answers]
    work = "service"
    run = "local"
+   team = "no"
    ships = "yes"
    tests = "yes"
    failure_cost = "reversible"
@@ -62,6 +64,15 @@ argument-hint: "[update]"
    /.gate/state-archive.jsonl
    /.gate/scorecard.json
    ```
+   team이 yes면 묻지 않고 아래 줄을 더한다. 엔진은 사람마다 버전이 달라지지 않게 추적하고, 색인은 사람마다 다시 만든다.
+   ```
+   # stagegate. 계획 상태(.gate/plans)와 엔진은 함께 쓰므로 추적한다
+   /.gate/library/
+   /.gate/state.json
+   /.gate/scorecard.json
+   /plans/INDEX.md
+   ```
+   사람마다 `git config gate.base 1000`(다음 사람은 2000)으로 번호 구간을 정한다. 저장소를 받은 사람은 플러그인을 설치하고 아래 "갱신(update)"의 명령을 한 번 돌린다. 그러면 커밋 검사가 연결되고 그 사람의 상태 파일이 생긴다.
 5. 승인받으면 `--dry-run`을 빼고 다시 돌린다.
 6. 하네스 파일만 먼저 커밋한다. `git add .gate .githooks`, `git reset .gate/state.json`, `git commit -m "harness: stagegate 하네스 설치"`. 상태 파일을 추적하면 따로 커밋하고, 설치 스크립트가 출력하는 순서를 따른다.
 7. `python -X utf8 .gate/gate.py describe`로 조립된 구조를 보여 준다.

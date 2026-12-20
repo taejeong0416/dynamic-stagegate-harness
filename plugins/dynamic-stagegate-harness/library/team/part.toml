@@ -1,0 +1,8 @@
+name = "team"
+description = "여러 사람이 함께 쓰는 저장소. 계획 상태를 계획마다 파일 하나로 나눠 git으로 추적하고, 내가 시작한 계획만 내 계획으로 본다"
+version = 1
+origin = "library"
+applies_when = {answer = {team = "yes"}}
+
+[project]
+shared = true

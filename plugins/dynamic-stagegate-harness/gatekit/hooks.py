@@ -31,7 +31,7 @@ READ_SEG = re.compile(r"^\s*(cd|cat|type|head|tail|ls|dir|wc|grep|rg|findstr|cut
                       r"|git(?:\s+-C\s+" + ARG + r")?\s+(add|commit|diff|log|show|status|checkout|restore|blame|grep"
                       r"|ls-files|rev-parse|branch|reset|check-ignore))\b")
 DROP_REDIR = re.compile(r"\s(?:2>\s*/dev/null|2>&1|2>\s*\$null)(?=[\s;&|]|$)")  # 오류 출력을 버리는 리다이렉트만 허용
-STATE_TOUCH = re.compile(r"\.gate/state\.json|\.gate/gate\.py|import\s+gatekit|from\s+gatekit|gate\.lock")
+STATE_TOUCH = re.compile(r"\.gate/state\.json|\.gate/plans/|\.gate/gate\.py|import\s+gatekit|from\s+gatekit|gate\.lock")
 HOOK_OFF = re.compile(r"--no-verify\b|\bgit\b[^;&|\n]*\bcommit\b[^;&|\n]*\s-[a-zA-Z]*n[a-zA-Z]*\b"
                       r"|core\.hooksPath(?!\s+\.githooks(\s|$))|disableAllHooks")
 # 커밋 메시지 인자. 메시지 속 단어를 -n으로 잘못 읽지 않게 검사 전에 뺀다
@@ -227,7 +227,7 @@ def guard(inp):
     if tool in EDIT_TOOLS:
         path = rel(ti.get("file_path") or ti.get("notebook_path"), ROOT) or ""
         KEY = f"edit:{path}"
-        if path == state_rel or path.startswith(".git/"):
+        if path == state_rel or path.startswith((".git/", ".gate/plans/")):
             deny(f"{path}는 직접 쓰지 않는다. 상태는 python -X utf8 .gate/gate.py 명령으로만 바꾼다.")
         if path.startswith(".githooks/"):
             deny(f"{path}는 설치 스크립트가 쓰는 git hook이라 직접 고치지 않는다. 커밋 전에 돌릴 명령은 제안서로 "
@@ -253,7 +253,7 @@ def guard(inp):
     if HOOK_OFF.search(MSG_ARG.sub(r"\1", HOOK_READ.sub(" ", cmd))):
         deny("git hook이나 Claude Code hook을 끄거나 우회하는 명령은 막는다.")
     paths = cmd_paths(cmd, ROOT)
-    if (STATE_TOUCH.search(cmd) or state_rel in cmd or state_rel in paths) and not state_safe(cmd, state_rel):
+    if (STATE_TOUCH.search(cmd) or state_rel in cmd or any(t == state_rel or t.startswith(".gate/plans") for t in paths)) and not state_safe(cmd, state_rel):
         deny("상태는 python -X utf8 .gate/gate.py 명령으로만 바꾼다. 읽기 명령(cat, grep, git log 등)과 이을 수는 있지만 "
              "Python 스크립트, 리다이렉트, 다른 쓰기 명령으로 다루지 않는다.")
     # 승인 방식이 user면 구조 변경은 사용자가 이번 턴에 승인했을 때만(이은 명령 안도 본다). auto는 check-proposal 통과로 충분하다
@@ -354,7 +354,7 @@ def record(inp):
         if ".gate/gate.py" in ev["command"].replace("\\", "/"):  # start가 출력한 새 번호
             res = inp.get("tool_response")
             out = res.get("stdout", "") if isinstance(res, dict) else str(res or "")
-            ev["ids"] = re.findall(r"^([A-Z]+\d{3}) ", out, re.M)
+            ev["ids"] = re.findall(r"^([A-Z]+\d{3,}) ", out, re.M)
     else:
         return
     with open(tools_log(inp.get("session_id", "x")), "a", encoding="utf-8") as f:
@@ -471,10 +471,10 @@ def read_transcript(path, launch, bg_exec=None, session=None):
                 if r:
                     files.add(r)
             elif x.get("type") == "tool_use" and ".gate/gate.py" in str(ti.get("command", "")).replace("\\", "/"):
-                found = set(re.findall(r"\b[A-Z]+\d{3}\b", ti["command"]))
+                found = set(re.findall(r"\b[A-Z]+\d{3,}\b", ti["command"]))
                 cli_calls.add(x.get("id"))
             elif x.get("type") == "tool_result" and x.get("tool_use_id") in cli_calls:
-                found = set(re.findall(r"^([A-Z]+\d{3}) ", result_text(x), re.M))  # start가 출력한 새 번호
+                found = set(re.findall(r"^([A-Z]+\d{3,}) ", result_text(x), re.M))  # start가 출력한 새 번호
             elif x.get("type") == "tool_result":
                 body = result_text(x)
                 if "Async agent launched" in body:
@@ -513,7 +513,7 @@ def read_transcript(path, launch, bg_exec=None, session=None):
             files.add(r)
         cmd = ev.get("command", "").replace("\\", "/")
         if ".gate/gate.py" in cmd:
-            found = set(re.findall(r"\b[A-Z]+\d{3}\b", cmd)) | set(ev.get("ids", []))
+            found = set(re.findall(r"\b[A-Z]+\d{3,}\b", cmd)) | set(ev.get("ids", []))
         own |= found
         edited |= files
         if turn_at is not None and ev.get("ts", 0) >= turn_at:
@@ -544,18 +544,18 @@ def eta_passed(run):
 
 def stop_problems(inp):
     from .core import (P, ROOT, STATE, cfg_for, dirty, is_code_any, is_harness, load, remote_exec_paths, remote_on,
-                       sections, state_def, LAUNCH)
+                       sections, state_def, state_path, LAUNCH)
     from .checks import results
     flow = load()
     t = read_transcript(inp["transcript_path"], LAUNCH, lambda c: remote_exec_paths(c, flow), inp.get("session_id"))
-    state_rel = STATE.relative_to(ROOT).as_posix()
+    states = {STATE.relative_to(ROOT).as_posix(), *(state_path(pid) for pid in t["own_turn"])}
     edited, edited_turn = set(t["edited"]), set(t["edited_turn"])
     if t["own_turn"]:  # 이번 턴의 gate 명령이 쓴 상태 파일
-        edited.add(state_rel)
-        edited_turn.add(state_rel)
+        edited |= states
+        edited_turn |= states
 
     def blocking(path):  # 코드, 하네스, 상태 파일은 막고 문서는 알리기만 한다
-        return path == state_rel or is_code_any(path, flow) or is_harness(path)
+        return path in states or is_code_any(path, flow) or is_harness(path)
 
     problems, notes = [], []
     lines = dirty(*(P["tracked"] or ["."]))  # 저장소 전체에 하나인 목록이라 지금 구조를 따른다

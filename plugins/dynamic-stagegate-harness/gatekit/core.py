@@ -25,6 +25,8 @@ CLOSED = ("DONE", "ABANDONED")
 DEFAULTS = {
     "plans_dir": "plans",
     "state_file": ".gate/state.json",
+    # 여러 사람이 함께 쓰는 저장소. 계획마다 상태를 .gate/plans/<번호>.json에 두고 git으로 추적하며, 내가 시작한 계획만 내 계획으로 본다
+    "shared": False,
     "plan_prefix": "P",
     "code": [],
     "tracked": [],
@@ -276,14 +278,58 @@ def git_path(name):
 
 # 상태 파일
 
+PLAN_STATE = GATE_DIR / "plans"
+
+
+def me():
+    """계획의 주인을 가리는 이름. git 커밋의 이메일을 쓴다"""
+    return git("config", "user.email").strip()
+
+
+def plan_states():
+    """.gate/plans의 계획 상태. 번호 → 계획 기록"""
+    return {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in sorted(PLAN_STATE.glob("*.json"))}
+
+
+def state_path(pid):
+    """계획의 상태가 적힌 파일"""
+    return f"{PLAN_STATE.relative_to(ROOT).as_posix()}/{pid}.json" if P["shared"] else P["state_file"]
+
+
 def load():
-    return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"stage": None, "plans": {}}
+    """flow["plans"]에는 내 계획만 넣는다. 동료의 계획에 적힌 파일이 내 편집과 커밋에 열리지 않게 하기 위해서다.
+    shared를 켜거나 끈 뒤 첫 save가 계획을 옮기도록 두 곳을 모두 읽는다"""
+    flow = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"stage": None, "plans": {}}
+    if PLAN_STATE.is_dir():
+        mine = me()
+        flow["plans"] |= {pid: p for pid, p in plan_states().items() if p.get("owner", mine) == mine}
+    return flow
+
+
+def write_json(path, obj):
+    text = json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
 
 
 def save(flow):
-    tmp = STATE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(flow, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, STATE)
+    if P["shared"]:
+        mine = me()
+        PLAN_STATE.mkdir(exist_ok=True)
+        for pid, p in flow["plans"].items():
+            p.setdefault("owner", mine)
+            write_json(PLAN_STATE / f"{pid}.json", p)
+        write_json(STATE, flow | {"plans": {}, "me": mine})  # me는 git을 부르지 않는 statusline이 읽는다
+        return
+    write_json(STATE, flow)
+    if PLAN_STATE.is_dir():  # shared를 끄면 내 계획만 상태 파일로 돌아온다
+        mine = me()
+        for pid, p in plan_states().items():
+            if p.get("owner", mine) == mine:
+                (PLAN_STATE / f"{pid}.json").unlink()
 
 
 def now():

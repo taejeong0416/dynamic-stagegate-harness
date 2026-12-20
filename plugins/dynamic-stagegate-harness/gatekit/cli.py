@@ -10,7 +10,7 @@ from pathlib import Path
 from . import evolve, records, score
 from .checks import run_checks, stage_checks, stage_due
 from .core import (CFG, CLOSED, ENGINE, P, PLANS, ROOT, Lock, bullets, cfg_for, cond_holds, git, head, is_code_any,
-                   ignored, is_harness, is_test, kind_states, tracked,
+                   git_path, ignored, is_harness, is_test, kind_states, me, state_path, tracked,
                    load, log_event, next_state, now, parse_config, plan_files, plan_text, result_paths, save, sections, snapshot,
                    state_def, structure_problems, template_text)
 
@@ -19,7 +19,21 @@ CLI = "python -X utf8 .gate/gate.py"
 
 def with_state():
     """커밋 안내에 붙이는 말. 상태 파일을 git이 추적하지 않으면 붙이지 않는다"""
-    return "상태 파일과 함께 " if tracked(P["state_file"]) else ""
+    return "상태 파일과 함께 " if P["shared"] or tracked(P["state_file"]) else ""
+
+
+def number_base(known):
+    """함께 쓰는 저장소에서 내 계획 번호가 시작하는 값. 사람마다 구간이 달라야 서로의 계획을 받기 전에 시작해도 겹치지 않는다"""
+    if not P["shared"]:
+        return 0
+    if not me():
+        sys.exit("함께 쓰는 저장소에서는 git config user.email로 계획의 주인을 가린다. 이메일을 먼저 설정한다")
+    base = git("config", "gate.base").strip()
+    if not base.isdigit() or int(base) % 1000:
+        free = max([int(m.group()) for m in (re.search(r"\d+$", k) for k in known) if m] + [0]) // 1000 * 1000 + 1000
+        sys.exit("함께 쓰는 저장소에서는 사람마다 계획 번호 구간을 1000개씩 나눈다. 동료와 겹치지 않는 값을 정해 한 번 설정한다: "
+                 f"git config gate.base {free}")
+    return int(base)
 
 
 def enter(p, state, note=""):
@@ -106,8 +120,9 @@ def cmd_start(a, flow):
     prefix = P["plan_prefix"]
     # 상태 파일을 추적하지 않는 저장소를 새로 받으면 상태 기록 없이 계획 파일만 있다. 그 번호를 다시 쓰면 파일을 덮어쓴다
     used = set(known) | {f.stem for f in PLANS.glob(f"{prefix}*.md")}
+    base = number_base(used)
     nums = [int(k[len(prefix):]) for k in used if k.startswith(prefix) and k[len(prefix):].isdigit()]
-    pid = f"{prefix}{max(nums + [0]) + 1:03d}"
+    pid = f"{prefix}{max([n for n in nums if not P['shared'] or base < n < base + 1000] + [base]) + 1:03d}"
     PLANS.mkdir(parents=True, exist_ok=True)
     plan = (PLANS / f"{pid}.md").relative_to(ROOT).as_posix()
     tpl = template_text(CFG, a.kind)
@@ -307,13 +322,16 @@ def cmd_run(a, flow):
     save(flow)
     print(f"{a.pid} 실행 기록: {a.eta}쯤 끝남({a.basis})")
     # 실행 기록은 바로 커밋한다. 커밋하지 않으면 stop hook이 막아 커밋만 하는 턴이 생겼다(대회 2026-11-18 P038, P040)
-    if not tracked(P["state_file"]):
-        print(f"{P['state_file']}를 git이 추적하지 않아 커밋하지 않았다")
+    path = state_path(a.pid)
+    if P["shared"]:
+        git("add", "--", path)
+    if not tracked(path):
+        print(f"{path}를 git이 추적하지 않아 커밋하지 않았다")
         return
-    r = subprocess.run(["git", "commit", "-q", "-m", f"docs: {a.pid} 실행 기록", "--", P["state_file"]], cwd=ROOT,
+    r = subprocess.run(["git", "commit", "-q", "-m", f"docs: {a.pid} 실행 기록", "--", path], cwd=ROOT,
                        capture_output=True, text=True, encoding="utf-8")
-    print(f"{P['state_file']} 커밋" if r.returncode == 0 else
-          f"{P['state_file']} 커밋 실패, 손으로 커밋한다:\n{(r.stdout + r.stderr).strip()}")
+    print(f"{path} 커밋" if r.returncode == 0 else
+          f"{path} 커밋 실패, 손으로 커밋한다:\n{(r.stdout + r.stderr).strip()}")
 
 
 def cmd_abandon(a, flow):
@@ -436,6 +454,8 @@ def status_text(flow, only=None):
 def cmd_status(a, flow):
     if a.pid and a.pid not in flow["plans"]:
         sys.exit(f"{a.pid}가 없다")
+    if P["shared"] and not a.line:
+        records.write_index(flow)  # 받은 동료의 계획을 색인에 넣는다
     print(status_line(flow) if a.line else status_text(flow, a.pid))
 
 
@@ -443,7 +463,14 @@ def staged():
     return git("diff", "--cached", "--name-only").split("\n")
 
 
+def merging():
+    """합치는 커밋인가. 받은 변경은 동료의 계획과 커밋 검사를 이미 거쳤고, 여러 커밋의 파일이 한 커밋에 들어온다"""
+    return git_path("MERGE_HEAD").exists()
+
+
 def cmd_pre_commit(a, flow):
+    if merging():
+        return
     fail = []
     # 지금 구조나 진행 중인 계획의 구조 버전 중 하나라도 코드로 보는 파일. 허용 파일은 계획마다 자기 버전으로 뽑는다
     code = [f for f in staged() if f and is_code_any(f, flow)]
@@ -474,6 +501,8 @@ def cmd_pre_commit(a, flow):
 
 
 def cmd_commit_msg(a, flow):
+    if merging():
+        return
     msg = Path(a.path).read_text(encoding="utf-8").strip()
     files = [f for f in staged() if f]
     harness = [f for f in files if is_harness(f)]

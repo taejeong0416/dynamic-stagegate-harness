@@ -595,7 +595,7 @@ def unreviewed_parent(ctx):
             f"이 코드에 기대므로 함께 본다\n{d}") if d.strip() else ""
 
 
-CITE_DEFAULT = r"\b[A-Z]+\d{3}\b"  # 계획 번호(P001)와 같은 꼴의 참조
+CITE_DEFAULT = r"\b[A-Z]+\d{3,}\b"  # 계획 번호(P001)와 같은 꼴의 참조
 
 
 def superseded_heads(lines, heads, rec):

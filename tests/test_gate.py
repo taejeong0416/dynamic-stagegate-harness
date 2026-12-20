@@ -1696,6 +1696,149 @@ class SoloTest(Repo):
         self.assertIn("| 홈 | 없음 | P004 | 화면 P004 | 할 일4 |", index)
 
 
+class TeamTest(Repo):
+    """함께 쓰는 저장소. 원격 하나와 복제본 둘(A는 self.root)로 본다"""
+
+    def setUp(self):
+        super().setUp()
+        r = self.install("service", "--answer", "team=yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.write(".gitignore", "/.gate/library/\n/.gate/state.json\n/.gate/scorecard.json\n/plans/INDEX.md\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "chore: ignore")
+        self.git("add", ".gate", ".githooks")
+        r = self.git("commit", "-qm", "harness: install")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.a, d = self.root, Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        self.remote = d / "remote.git"
+        run(["git", "clone", "-q", "--bare", str(self.a), str(self.remote)], d)
+        self.git("remote", "add", "origin", str(self.remote))
+        self.branch = self.git("branch", "--show-current").stdout.strip()
+        self.git("fetch", "-q", "origin")
+        self.git("branch", "-q", "-u", f"origin/{self.branch}")
+        self.b = d / "b"
+        run(["git", "clone", "-q", "-c", "core.autocrlf=false", str(self.remote), str(self.b)], d)
+        self.use(self.b)
+        self.git("config", "user.name", "b")
+        self.git("config", "user.email", "b@example.com")
+        r = self.install("--update")  # 받은 뒤 한 번 돌리는 명령
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.git("config", "core.hooksPath").stdout.strip(), ".githooks")
+        self.assertTrue((self.b / ".gate" / "state.json").exists())
+        self.assertEqual(self.git("status", "--porcelain").stdout, "")
+        self.use(self.a)
+
+    def use(self, root):
+        self.root = root
+
+    def base(self, a="1000", b="2000"):
+        for root, n in ((self.a, a), (self.b, b)):
+            run(["git", "config", "gate.base", n], root)
+
+    def chore(self, pid, path):
+        r = self.gate("start", "--kind", "chore", "--title", path)
+        self.assertIn(f"{pid} {path}: IMPLEMENT", r.stdout, r.stdout + r.stderr)
+        self.edit(f"plans/{pid}.md", ("| 파일 | 바꿀 내용 |\n|---|---|", f"| 파일 | 바꿀 내용 |\n|---|---|\n| {path} | x |"),
+                  ("- 바뀐 동작:", "- 바뀐 동작: a"), ("- 문서 영향:", "- 문서 영향: 없음"), ("- 남은 일:", "- 남은 일: 없음"))
+        self.write(path, f"# {pid}\n")
+        self.commit(f"feat: {pid}")
+
+    def commit(self, msg, ok=True):
+        self.git("add", "-A")
+        r = self.git("commit", "-qm", msg)
+        self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def sync(self):
+        r = self.git("pull", "-q", "--no-rebase", "--no-edit")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.git("push", "-q")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_두_사람의_계획은_충돌_없이_합쳐지고_동료의_계획은_내_편집을_열지_않는다(self):
+        r = self.gate("start", "--kind", "chore", "--title", "x")
+        self.assertIn("git config gate.base 1000", r.stdout + r.stderr)
+        self.base()
+        self.chore("P1001", "src/a.py")
+        self.use(self.b)
+        self.chore("P2001", "src/b.py")
+        self.use(self.a)
+        self.sync()
+        self.use(self.b)
+        self.sync()
+        self.use(self.a)
+        self.sync()
+        for root, mine, other, path in ((self.a, "P1001", "P2001", "src/b.py"), (self.b, "P2001", "P1001", "src/a.py")):
+            self.use(root)
+            out = self.gate("status").stdout
+            self.assertIn(mine, out)
+            self.assertNotIn(other, out)
+            self.assertNotIn(other, self.gate("status", "--line").stdout)
+            self.assertIsNotNone(self.guard("Write", file_path=str(root / path)))
+            self.write(path, "x\n")
+            self.assertIn("절에 없는 파일이다", self.commit("feat: x", ok=False))
+            self.git("reset", "-q", "--hard")
+            self.assertIn(f"{other}가 없다", self.gate("next", other).stderr)
+            self.assertIn("RECORD", self.gate("next", mine).stdout)
+            self.assertIn("모든 상태를 지났다", self.gate("next", mine).stdout)
+            self.commit(f"docs: {mine} 완료")
+        self.sync()
+        self.use(self.a)
+        self.sync()
+        self.gate("status")
+        index = (self.a / "plans" / "INDEX.md").read_text(encoding="utf-8")
+        self.assertIn("| P1001 | src/a.py | chore | 끝남 |", index)
+        self.assertIn("| P2001 | src/b.py | chore | 끝남 |", index)
+        self.assertEqual(self.git("status", "--porcelain").stdout, "")
+        self.assertIn("P1002 n: IMPLEMENT", self.gate("start", "--kind", "chore", "--title", "n", "--from", "P2001").stdout)
+
+    def test_충돌을_푼_합치는_커밋은_막지_않고_번호_구간이_같으면_계획_파일이_충돌한다(self):
+        self.base()
+        self.chore("P1001", "src/same.py")
+        self.sync()
+        self.use(self.b)
+        self.chore("P2001", "src/same.py")
+        self.git("pull", "-q", "--no-rebase", "--no-edit")
+        self.assertIn("AA src/same.py", self.git("status", "--porcelain").stdout)
+        self.write("src/same.py", "both\n")
+        self.write("src/other.py", "동료의 다른 파일\n")
+        self.commit("merge")
+        self.assertEqual(len(self.git("log", "-1", "--format=%p").stdout.split()), 2)
+        self.git("push", "-q")
+        self.use(self.a)
+        self.git("pull", "-q", "--no-rebase", "--no-edit")
+        self.base("3000", "3000")
+        self.chore("P3001", "src/c.py")
+        self.sync()
+        self.use(self.b)
+        self.chore("P3001", "src/d.py")
+        self.git("pull", "-q", "--no-rebase", "--no-edit")
+        self.assertIn("AA plans/P3001.md", self.git("status", "--porcelain").stdout)
+
+    def test_shared를_켜고_끄면_내_계획이_옮겨지고_상태_파일은_직접_쓰지_못한다(self):
+        self.base()
+        self.chore("P1001", "src/a.py")
+        f, state = self.a / ".gate" / "plans" / "P1001.json", self.a / ".gate" / "state.json"
+        plan = json.loads(f.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["plans"], {})
+        self.assertIsNotNone(self.guard("Edit", file_path=str(f)))
+        self.assertIsNotNone(self.guard("Bash", command="rm .gate/plans/P1001.json"))
+        self.assertIsNotNone(self.guard("Bash", command="rm .g*/plans/*"))
+        self.assertIsNone(self.guard("Bash", command="git add .gate/plans && cat .gate/plans/P1001.json"))
+        self.write(".gate/plans/P2001.json", json.dumps({**plan, "owner": "b@example.com"}))
+        self.edit(".gate/config.toml", ("shared = true", "shared = false"))
+        self.assertIn("RECORD", self.gate("next", "P1001").stdout)
+        self.assertEqual(list(json.loads(state.read_text(encoding="utf-8"))["plans"]), ["P1001"])
+        self.assertEqual([x.name for x in f.parent.iterdir()], ["P2001.json"])
+        self.edit(".gate/config.toml", ("shared = false", "shared = true"))
+        self.assertEqual(self.gate("hold", "P1001", "--quote", "오늘은 여기서 멈춰 줘").returncode, 0)
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["state"], "RECORD")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["plans"], {})
+        r = run([*PY, str(PLUGIN / "scripts" / "install.py"), "--update", "--target", str(self.a)], self.a)
+        self.assertNotIn("P2001", r.stdout)
+
+
 class DocReviewTest(Repo):
     def test_문서_정합성_검토는_기록_상태에서_변경_diff와_문서_diff와_문서_목록을_받는다(self):
         r = self.install("service", "--answer", "docs=yes")

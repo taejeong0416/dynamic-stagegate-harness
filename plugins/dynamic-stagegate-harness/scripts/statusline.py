@@ -54,8 +54,13 @@ def plan_lines(d):
     """status --line을 쓸 수 없을 때 상태 파일과 지금 구조로 그린 줄. 계획이 쓰는 구조 버전이 아니라 지금 구조의 경로를 쓴다"""
     cfg = tomllib.loads((Path(d) / ".gate" / "config.toml").read_text(encoding="utf-8"))
     flow = json.loads((Path(d) / cfg.get("project", {}).get("state_file", ".gate/state.json")).read_text(encoding="utf-8"))
+    plans = flow.get("plans", {})
+    for f in sorted((Path(d) / ".gate" / "plans").glob("*.json")):  # 함께 쓰는 저장소의 내 계획
+        p = json.loads(f.read_text(encoding="utf-8"))
+        if p.get("owner") == flow.get("me"):
+            plans[f.stem] = p
     out = []
-    for pid, p in flow.get("plans", {}).items():
+    for pid, p in plans.items():
         if p.get("state") in ("DONE", "ABANDONED"):
             continue
         order, visits, bar = cfg.get("kinds", {}).get(p.get("kind"), {}).get("states", []), p.get("visits", {}), []
