@@ -416,13 +416,19 @@ def path_bar(p):
     return " → ".join(out + ["DONE"])
 
 
+def short_title(p, width=24):
+    """statusline 한 줄에 들어가게 자른 제목"""
+    s = " ".join((p.get("title") or "").replace("│", "|").split())
+    return s if len(s) <= width else s[:width - 1] + "…"
+
+
 def status_line(flow):
-    """statusline용: 진행 중인 계획마다 한 줄로 번호, 종류, 상태 경로, 실행 기록의 끝나는 시각. 첫 줄 앞에는 프로젝트 단계"""
+    """statusline용: 진행 중인 계획마다 한 줄로 제목, 상태 경로, 실행 기록의 끝나는 시각. 첫 줄 앞에는 프로젝트 단계"""
     out = []
     for pid, p in flow["plans"].items():
         if p["state"] not in CLOSED:
             eta = f"  {p['run']['eta']}쯤 끝남" if p.get("run") else ""
-            out.append(f"{pid} {p['kind']}  {path_bar(p)}{eta}")
+            out.append(f"{short_title(p) or pid + ' ' + p['kind']}  {path_bar(p)}{eta}")
     out = out or ["계획 없음"]
     if CFG["stages"]:
         name = next((st.get("name", "") for st in CFG["stages"] if st["n"] == flow.get("stage")), "")

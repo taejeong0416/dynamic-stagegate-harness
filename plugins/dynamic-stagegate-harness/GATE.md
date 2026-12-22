@@ -19,7 +19,7 @@
 | `stage <n> --decision "..."` | stages가 있는 구조에서 프로젝트 단계를 바꾼다 |
 | `delegate --quote "..." --until YYYY-MM-DD` | 사용자가 남은 기간의 판단을 맡긴 문장을 적는다. 그날까지 진입 상한의 `--approved`에 이 문장을 쓸 수 있다. guard가 그 문장이 이번 턴 사용자 입력에 있는지 본다 |
 | `mute <stage\|records> --until YYYY-MM-DD --decision "<제목>"` | 사용자와 정한 결정으로 단계 전환 검토(stage)나 기록 정리 권장(records)을 그날까지 띄우지 않는다. 결정 문서(decisions_file)에 그 제목의 항목이 먼저 있어야 한다. 하네스 점검 권장은 끌 수 없다 |
-| `status [P001] [--line]` | 진행 중인 계획과 할 일, 종류의 상태 경로를 출력한다. 계획 번호를 주면 그 계획만 출력한다. 경로에는 지난 상태를 ✓, 건너뛴 상태를 건너뜀, 지금 상태를 [ ]로 표시하고 두 번째 방문부터 회차를 붙인다. `--line`은 계획마다 번호, 종류, 상태 경로, 실행 기록에 적은 예상 종료 시각을 statusline용으로 한 줄씩 출력하고, stages가 있으면 첫 줄 앞에 프로젝트 단계를 붙인다. Claude Code statusline에 띄우려면 플러그인의 `scripts/statusline.py --install`로 켜는데, 켤지는 setup skill이 묻는다 |
+| `status [P001] [--line]` | 진행 중인 계획과 할 일, 종류의 상태 경로를 출력한다. 계획 번호를 주면 그 계획만 출력한다. 경로에는 지난 상태를 ✓, 건너뛴 상태를 건너뜀, 지금 상태를 [ ]로 표시하고 두 번째 방문부터 회차를 붙인다. `--line`은 계획마다 제목(24자까지), 상태 경로, 실행 기록에 적은 예상 종료 시각을 statusline용으로 한 줄씩 출력하고, stages가 있으면 첫 줄 앞에 프로젝트 단계를 붙인다. Claude Code statusline에 띄우려면 플러그인의 `scripts/statusline.py --install`로 켜는데, 켤지는 setup skill이 묻는다 |
 | `records` | 현재 상태 문서, 보관 문서, 상태 파일의 크기와 정리를 권하는 이유를 출력한다 |
 
 명령은 모두 `python -X utf8 .gate/gate.py` 뒤에 붙인다. `start`, `next`, `back`은 들어간 상태의 할 일을 출력하는데, 같은 계획이 두 번째 이상 들어온 상태는 할 일이 앞 방문과 같아 한 줄로 줄이고 `status P001`로 전문을 보게 한다.

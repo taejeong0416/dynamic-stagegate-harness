@@ -438,7 +438,7 @@ class FlowTest(Repo):
         self.gate("start", "--kind", "chore", "--title", "t")
         self.assertIn("  [IMPLEMENT] → RECORD → DONE", self.gate("status").stdout)
         self.assertEqual(self.gate("status", "--line").stdout.splitlines(),
-                         ["P001 chore  IMPLEMENT 건너뜀 → [RECORD] → DONE", "P002 chore  [IMPLEMENT] → RECORD → DONE"])
+                         ["q  IMPLEMENT 건너뜀 → [RECORD] → DONE", "t  [IMPLEMENT] → RECORD → DONE"])
         self.write("src/a.py", "a = 2\n")
         self.fill_chore("P002")
         self.git("add", "src/a.py", "plans")
@@ -1886,7 +1886,7 @@ class StatuslineTest(Repo):
 
     def test_켜면_앞_statusline_아래에_계획_줄을_붙이고_끄면_되돌린다(self):
         self.setup_harness()
-        self.gate("start", "--kind", "chore", "--title", "t")
+        self.gate("start", "--kind", "chore", "--title", "로그인 세션 만료 수정")
         self.write("cfg/settings.json", json.dumps({"statusLine": {"type": "command", "command": "echo dash", "padding": 0}}))
         self.assertIn("꺼짐 (지금 statusLine: echo dash)", self.statusline("--check").stdout)
         self.assertIn("앞 명령(echo dash)의 출력 아래에", self.statusline("--install").stdout)
@@ -1898,7 +1898,8 @@ class StatuslineTest(Repo):
         out = self.statusline(script=copy, stdin=json.dumps({"workspace": {"project_dir": str(self.root)}})).stdout
         lines = out.splitlines()
         self.assertEqual(lines[0].strip(), "dash")
-        self.assertIn("P001 chore", lines[1])
+        self.assertIn("로그인 세션 만료 수정\x1b[0m  ", lines[1])  # 제목만 굵게 칠한다
+        self.assertNotIn("P001", lines[1])
         self.assertIn("IMPLEMENT", lines[1])
         out = self.statusline(script=copy, stdin=json.dumps({"cwd": str(self.cfg)})).stdout
         self.assertEqual([x.strip() for x in out.splitlines()], ["dash"])  # 하네스가 없는 폴더는 앞 명령 출력만
@@ -1908,10 +1909,12 @@ class StatuslineTest(Repo):
 
     def test_status_line을_쓸_수_없는_예전_엔진이면_상태_파일을_직접_읽어_그린다(self):
         self.setup_harness()
-        self.gate("start", "--kind", "chore", "--title", "t")
+        self.gate("start", "--kind", "chore", "--title", "가" * 30)
+        self.assertTrue(self.gate("status", "--line").stdout.startswith("가" * 23 + "…  "))
         self.write(".gate/gate.py", "import sys\nsys.exit('error: unrecognized arguments: --line')\n")
         out = self.statusline(stdin=json.dumps({"cwd": str(self.root)})).stdout
-        self.assertIn("P001 chore", out)
+        self.assertIn("가" * 23 + "…\x1b[0m  ", out)
+        self.assertNotIn("P001", out)
         self.assertIn("IMPLEMENT", out)
         self.assertIn("RECORD", out)
 

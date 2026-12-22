@@ -41,13 +41,19 @@ def paint(line):
     s = re.match(r"^(.*?) │ (.*)$", line)
     if s:
         stage, line = esc("1;38;5;183", s.group(1)) + esc("2", " │ "), s.group(2)
-    m = re.match(r"^(P\d+ \S+)  (.*?)(?:  (\S+쯤 끝남))?$", line)
+    m = re.match(r"^(\S.*?)  (.*?)(?:  (\S+쯤 끝남))?$", line)
     if not m:
         return stage + line
     bar = [esc("1;38;5;16;48;5;222", f" {t[1:-1]} ") if t.startswith("[") else esc("38;5;114", t) if t.endswith(" ✓")
            else esc("38;5;246", t) if t.endswith(" 건너뜀") else t for t in m.group(2).split(" → ")]
     return (stage + esc("1", m.group(1)) + "  " + esc("38;5;246", " → ").join(bar)
             + (f"  {esc('1;38;5;222', m.group(3))}" if m.group(3) else ""))
+
+
+def short_title(p, width=24):
+    """statusline 한 줄에 들어가게 자른 제목"""
+    s = " ".join((p.get("title") or "").replace("│", "|").split())
+    return s if len(s) <= width else s[:width - 1] + "…"
 
 
 def plan_lines(d):
@@ -73,7 +79,7 @@ def plan_lines(d):
             else:
                 bar.append(f"{st} 건너뜀" if i < cur and st in p.get("skipped", []) else st)
         eta = f"  {p['run']['eta']}쯤 끝남" if p.get("run") else ""
-        out.append(f"{pid} {p.get('kind')}  " + " → ".join(bar + ["DONE"]) + eta)
+        out.append(f"{short_title(p) or pid + ' ' + str(p.get('kind'))}  " + " → ".join(bar + ["DONE"]) + eta)
     out = out or ["계획 없음"]
     stage = next((s for s in cfg.get("stages", []) if s.get("n") == flow.get("stage")), None)
     if stage:
