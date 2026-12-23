@@ -708,17 +708,22 @@ def remote_on():
 
 
 class Lock:
-    """상태 파일을 쓰는 명령이 겹치지 않게 한다"""
-    STALE = 20 * 60  # 검토 호출 시간 제한(600초)보다 길게
+    """상태 파일을 쓰는 명령이 겹치지 않게 한다. 운영체제의 파일 잠금이라 명령이 중간에 꺼지면 바로 풀린다.
+    gate.lock 파일은 지우지 않으며, 파일이 있는 것만으로는 잠긴 것이 아니다"""
 
     def __enter__(self):
-        self.path = git_path("gate.lock")
-        if self.path.exists() and time.time() - self.path.stat().st_mtime > self.STALE:
-            self.path.unlink(missing_ok=True)
+        self.file = open(git_path("gate.lock"), "a")
         try:
-            os.close(os.open(self.path, os.O_CREAT | os.O_EXCL))
-        except FileExistsError:
+            if os.name == "nt":
+                import msvcrt
+                self.file.seek(0)
+                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.file.close()
             raise SystemExit("다른 gate 명령이 진행 중이다(git 폴더의 gate.lock). 끝난 뒤 다시 실행한다")
 
     def __exit__(self, *exc):
-        self.path.unlink(missing_ok=True)
+        self.file.close()

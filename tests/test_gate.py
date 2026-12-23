@@ -2193,6 +2193,21 @@ class GuardTest(Repo):
         self.assertIn("P001 t가 RECORD인데 백그라운드 서브에이전트가 아직 돌고 있다", running)
         self.assertIn(stay, self.hook("stop", [*rows, done]))
 
+    def test_잠금은_명령이_도는_동안만_막고_명령이_꺼지면_바로_풀린다(self):
+        code = ("import sys, time\nsys.path.insert(0, '.gate')\nfrom gatekit.core import Lock\n"
+                "with Lock():\n    print('locked', flush=True)\n    time.sleep(60)\n")
+        holder = subprocess.Popen([*PY, "-c", code], cwd=self.root, stdout=subprocess.PIPE, text=True, env=ENV)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "locked")
+            r = self.gate("start", "--kind", "chore", "--title", "t", "--with", "quick")
+            self.assertIn("다른 gate 명령이 진행 중이다", r.stderr)
+        finally:
+            holder.kill()
+            holder.communicate()
+        self.assertTrue((self.root / ".git" / "gate.lock").exists())
+        r = self.gate("start", "--kind", "chore", "--title", "t", "--with", "quick")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_stop은_Code_Mode_코드_안에서_시작한_계획의_상태_파일도_본다(self):
         cmd = "python -X utf8 .gate/gate.py start --kind chore --title t"
         r = self.gate("start", "--kind", "chore", "--title", "t")
