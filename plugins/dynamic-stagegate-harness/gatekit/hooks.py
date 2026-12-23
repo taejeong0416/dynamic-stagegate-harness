@@ -584,6 +584,10 @@ def stop_problems(inp):
             continue
         st = state_def(p)
         if p["state"] in cfg_for(p)["project"]["stop_states"]:
+            if t["agents"]:  # 백그라운드 서브에이전트가 맡아 진행하는 중일 수 있다
+                notes.append(f"{pid} {p['title']}가 {p['state']}인데 백그라운드 서브에이전트가 아직 돌고 있다. 끝났다는 알림이 "
+                             "오면 상태를 확인한다.")
+                continue
             problems.append(f"{pid} {p['title']}가 {p['state']}에 머물러 있다. 할 일을 하고 "
                             f"python -X utf8 .gate/gate.py next {pid}로 넘긴다. 사용자 답이 있어야 할 수 있으면 "
                             "AskUserQuestion으로 묻는다.")

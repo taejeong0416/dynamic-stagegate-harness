@@ -2179,6 +2179,20 @@ class GuardTest(Repo):
         self.assertIn("서브에이전트가 아직 돌고 있다", running)
         self.assertIn("커밋하지 않은 변경이 있다", stop([*rows, done, rows[-1]]))
 
+    def test_stop은_백그라운드_서브에이전트가_도는_동안_계획_상태로_막지_않는다(self):
+        self.gate("start", "--kind", "chore", "--title", "t", "--with", "quick")
+        cmd = {"type": "tool_use", "id": "g1", "name": "Bash", "input": {"command": "python .gate/gate.py status P001"}}
+        rows = [{"type": "user", "message": {"content": "서브에이전트에 맡겨"}}, {"type": "assistant", "message": {"content": [cmd]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a1",
+                                                          "content": "Async agent launched successfully.\nagentId: abc123"}]}}]
+        done = {"type": "user", "origin": {"kind": "task-notification"},
+                "message": {"content": "<task-notification>\n<task-id>abc123</task-id>\n</task-notification>"}}
+        stay = "P001 t가 RECORD에 머물러 있다"
+        running = self.hook("stop", rows)
+        self.assertNotIn(stay, running)
+        self.assertIn("P001 t가 RECORD인데 백그라운드 서브에이전트가 아직 돌고 있다", running)
+        self.assertIn(stay, self.hook("stop", [*rows, done]))
+
     def test_stop은_Code_Mode_코드_안에서_시작한_계획의_상태_파일도_본다(self):
         cmd = "python -X utf8 .gate/gate.py start --kind chore --title t"
         r = self.gate("start", "--kind", "chore", "--title", "t")
