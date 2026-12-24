@@ -1,4 +1,4 @@
-"""Claude Code hook. 플러그인의 hooks/run.py가 이벤트 이름을 넘겨 부른다.
+"""Claude Code와 Codex의 hook. 플러그인의 hooks/run.py가 이벤트 이름을 넘겨 부른다.
 
 guard(PreToolUse): 상태에 맞지 않는 행동을 막는다. 내부 예외가 나면 막되, 하네스 편집과 읽기, git 복구는 허용한다.
 stop(Stop): 이 세션이 고친 코드, 하네스, 상태 파일의 미커밋 변경과, 이번 턴에 다룬 계획이 멈추면 안 되는 상태에 있을 때
@@ -9,6 +9,8 @@ record(PostToolUse): 돌아간 편집과 셸 명령을 세션 기록에 남긴�
 session(SessionStart): 진행 중인 계획과 할 일 전체, status_file 절의 항목 머리를 6,000자 안으로 넣는다.
   prompt(UserPromptSubmit): 계획마다 한 줄만 넣는다.
   주입 hook은 예외가 나도 통과한다.
+Codex(CODEX가 참)는 대화 기록 파일의 형식이 정해져 있지 않아 읽지 않는다. 대신 prompt가 사용자 입력을, record가 도구 호출을,
+  agent-start와 agent-stop(SubagentStart, SubagentStop)이 서브에이전트를 턴 번호와 함께 세션 기록에 남기고, guard와 stop은 그 기록을 본다.
 """
 import glob
 import json
@@ -19,10 +21,13 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+ROOT_DIR = None  # main이 정하는 프로젝트 루트
+CODEX = False  # run.py가 Codex의 hook이면 참으로 바꾼다
 STOP_CAP = 5  # 근거 없이 정한 값. Claude Code는 도구 호출 없이 8번 막히면 강제로 끝낸다
 # SessionStart 주입 상한. hook 출력이 10,000자를 넘으면 Claude Code가 파일로 빼고 앞 2KB만 넣는다. 여유를 둔 값이다
 CONTEXT_CAP = 6000
-EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch")
+PATCH_FILE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", re.M)  # Codex apply_patch가 바꾸는 파일
 ARG = r"(?:\"[^\"\n]*\"|'[^'\n]*'|\S+)"
 CLI_SEG = re.compile(r"^\s*(python3?|py)(\s+-X\s+utf8)?\s+\.gate/gate\.py\b")
 # 인자를 프로그램으로 읽지 않는 명령만 둔다. awk, sed, find, xargs, sort -o는 파일을 쓰거나 명령을 돌릴 수 있어 뺀다
@@ -31,7 +36,8 @@ READ_SEG = re.compile(r"^\s*(cd|cat|type|head|tail|ls|dir|wc|grep|rg|findstr|cut
                       r"|git(?:\s+-C\s+" + ARG + r")?\s+(add|commit|diff|log|show|status|checkout|restore|blame|grep"
                       r"|ls-files|rev-parse|branch|reset|check-ignore))\b")
 DROP_REDIR = re.compile(r"\s(?:2>\s*/dev/null|2>&1|2>\s*\$null)(?=[\s;&|]|$)")  # 오류 출력을 버리는 리다이렉트만 허용
-STATE_TOUCH = re.compile(r"\.gate/state\.json|\.gate/plans/|\.gate/gate\.py|import\s+gatekit|from\s+gatekit|gate\.lock")
+STATE_TOUCH = re.compile(r"\.gate/state\.json|\.gate/plans/|\.gate/gate\.py|import\s+gatekit|from\s+gatekit|gate\.lock"
+                         r"|gatekit_tools_")
 HOOK_OFF = re.compile(r"--no-verify\b|\bgit\b[^;&|\n]*\bcommit\b[^;&|\n]*\s-[a-zA-Z]*n[a-zA-Z]*\b"
                       r"|core\.hooksPath(?!\s+\.githooks(\s|$))|disableAllHooks")
 # 커밋 메시지 인자. 메시지 속 단어를 -n으로 잘못 읽지 않게 검사 전에 뺀다
@@ -189,6 +195,20 @@ def rel(path, root):
         return None
 
 
+def edit_paths(ti):
+    """편집 도구가 바꾸는 파일의 저장소 경로. apply_patch는 한 번에 여러 파일을 바꾼다"""
+    raw = PATCH_FILE.findall(ti["command"]) if "command" in ti else [ti.get("file_path") or ti.get("notebook_path")]
+    return [r for r in (rel(x, ROOT_DIR) for x in raw) if r]
+
+
+def turn_prompt(inp):
+    """이번 턴에 사용자가 쓴 글. 확인할 기록이 없으면 빈 글"""
+    from .core import LAUNCH
+    if CODEX:
+        return codex_facts(inp, LAUNCH)["prompt"]
+    return read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
+
+
 # guard
 
 def code_gate(path, flow):
@@ -218,40 +238,50 @@ def guard_passed():
         pass
 
 
+def guard_edit(path, state_rel):
+    """편집 도구나 셸 속 패치가 고치는 파일 하나를 본다"""
+    from .core import is_code_any, is_protected, load
+    if path == state_rel or path.startswith((".git/", ".gate/plans/")):
+        deny(f"{path}는 직접 쓰지 않는다. 상태는 python -X utf8 .gate/gate.py 명령으로만 바꾼다.")
+    if path.startswith(".githooks/"):
+        deny(f"{path}는 설치 스크립트가 쓰는 git hook이라 직접 고치지 않는다. 커밋 전에 돌릴 명령은 제안서로 "
+             "[project] pre_commit에 넣고, hook 자체를 바꿔야 하면 사용자에게 알린다.")
+    if is_protected(path):
+        deny(f"{path}는 하네스 구조 파일이라 직접 고치지 않는다. .gate/proposals/H###.md에 제안서를 쓰고 "
+             "check-proposal을 통과한 뒤 adopt로 바꾼다(evolve skill).")
+    flow = load()
+    if is_code_any(path, flow):  # 지금 구조나 진행 중인 계획의 구조 버전 중 하나라도 코드로 보면 코드다
+        why = code_gate(path, flow)
+        if why:
+            deny(why)
+
+
 def guard(inp):
     global CMD, KEY
-    from .core import (ROOT, STATE, dirty_code, exec_open, is_code_any, is_protected, load, remote_exec_paths, remote_on,
-                       run_open, sample_open, LAUNCH, UPLOAD)
+    from .core import (ROOT, STATE, dirty_code, exec_open, is_code_any, load, remote_exec_paths, remote_on, run_open,
+                       sample_open, LAUNCH, UPLOAD)
     tool, ti = inp.get("tool_name", ""), inp.get("tool_input", {})
     state_rel = STATE.relative_to(ROOT).as_posix()
     if tool in EDIT_TOOLS:
-        path = rel(ti.get("file_path") or ti.get("notebook_path"), ROOT) or ""
-        KEY = f"edit:{path}"
-        if path == state_rel or path.startswith((".git/", ".gate/plans/")):
-            deny(f"{path}는 직접 쓰지 않는다. 상태는 python -X utf8 .gate/gate.py 명령으로만 바꾼다.")
-        if path.startswith(".githooks/"):
-            deny(f"{path}는 설치 스크립트가 쓰는 git hook이라 직접 고치지 않는다. 커밋 전에 돌릴 명령은 제안서로 "
-                 "[project] pre_commit에 넣고, hook 자체를 바꿔야 하면 사용자에게 알린다.")
-        if is_protected(path):
-            deny(f"{path}는 하네스 구조 파일이라 직접 고치지 않는다. .gate/proposals/H###.md에 제안서를 쓰고 "
-                 "check-proposal을 통과한 뒤 adopt로 바꾼다(evolve skill).")
-        flow = load()
-        if is_code_any(path, flow):  # 지금 구조나 진행 중인 계획의 구조 버전 중 하나라도 코드로 보면 코드다
-            why = code_gate(path, flow)
-            if why:
-                deny(why)
+        paths = edit_paths(ti)
+        KEY = f"edit:{', '.join(paths)}"
+        for path in paths:
+            guard_edit(path, state_rel)
         return
     if tool not in ("Bash", "PowerShell"):
         return
     CMD = ti.get("command", "").replace("\\", "/")
     cmd = local_paths(CMD, ROOT)
     KEY = f"cmd:{cmd[:200]}"
+    if CODEX and "*** Begin Patch" in cmd:  # 셸로 부른 apply_patch
+        for path in edit_paths({"command": cmd}):
+            guard_edit(path, state_rel)
     from .core import CFG
     for g in CFG["guard"]:  # 부품이 정한 막을 명령
         if re.search(g["pattern"], cmd):
             deny(g["reason"], g.get("part", ""))
     if HOOK_OFF.search(MSG_ARG.sub(r"\1", HOOK_READ.sub(" ", cmd))):
-        deny("git hook이나 Claude Code hook을 끄거나 우회하는 명령은 막는다.")
+        deny("git hook이나 Claude Code, Codex의 hook을 끄거나 우회하는 명령은 막는다.")
     paths = cmd_paths(cmd, ROOT)
     if (STATE_TOUCH.search(cmd) or state_rel in cmd or any(t == state_rel or t.startswith(".gate/plans") for t in paths)) and not state_safe(cmd, state_rel):
         deny("상태는 python -X utf8 .gate/gate.py 명령으로만 바꾼다. 읽기 명령(cat, grep, git log 등)과 이을 수는 있지만 "
@@ -260,36 +290,37 @@ def guard(inp):
     if CFG["project"].get("approval") == "user" and re.search(r"\.gate/gate\.py\s+adopt\b", cmd):
         m = ADOPT.search(cmd)
         quote = " ".join((m.group(2) or m.group(3) or "").split()) if m else ""
-        prompt = read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
+        prompt = turn_prompt(inp)
         if not quote or quote not in prompt:
             deny("adopt --approved의 문장이 이번 턴 사용자 입력에 없다. 제안서의 바꾸는 것과 근거를 사용자에게 보이고, "
                  "사용자가 승인한 문장을 그대로 넣는다.")
     for m in APPROVED.finditer(cmd):  # 진입 상한을 넘기는 승인은 이번 턴 사용자 입력이거나 기한 안의 위임 문장이어야 한다
         from .core import delegated
         quote = " ".join((m.group(1) or m.group(2) or "").split())
-        prompt = read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
+        prompt = turn_prompt(inp)
         if not quote or (quote not in prompt and not delegated(load(), quote)):
             deny("--approved의 문장이 이번 턴 사용자 입력에 없고 기한 안의 위임 문장(gate delegate)도 아니다. 사용자에게 계속할지 "
                  "묻고 그 답을 그대로 넣는다.")
     for m in DELEGATE.finditer(cmd):  # 위임 문장과 피드백은 사용자가 이번 턴에 쓴 문장이어야 한다
         quote = " ".join((m.group(2) or m.group(3) or "").split())
-        prompt = read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
+        prompt = turn_prompt(inp)
         if not quote or quote not in prompt:
             deny(f"{m.group(1)} --quote의 문장이 이번 턴 사용자 입력에 없다. 사용자가 쓴 문장을 그대로 넣는다.")
     m = INCIDENT.search(cmd) if re.search(r"\.gate/gate\.py\s+incident\b", cmd) else None
     if m:  # 사용자가 지적한 사고는 그 문장이 이번 턴 입력에 있어야 한다
         quote = " ".join((m.group(1) or m.group(2) or "").split())
-        prompt = read_transcript(inp["transcript_path"], LAUNCH)["prompt"] if inp.get("transcript_path") else ""
+        prompt = turn_prompt(inp)
         if not quote or quote not in prompt:
             deny("incident --quote의 문장이 이번 턴 사용자 입력에 없다. 사용자가 쓴 문장을 그대로 넣고, 결과를 보고 "
                  "스스로 찾은 결함이면 --quote를 뺀다.")
     m = re.search(r"\.gate/gate\.py\s+check-proposal\s+(\S+)", cmd)
-    if m and inp.get("transcript_path"):  # 제안서의 사용자 결정 인용은 이 세션 사용자 입력에 있어야 검토자가 근거로 받는다
+    if m and (CODEX or inp.get("transcript_path")):  # 제안서의 사용자 결정 인용은 이 세션 사용자 입력에 있어야 검토자가 근거로 받는다
         from .evolve import decision_mark, decision_quotes, proposal_path, quotes_hash
         f = proposal_path(m.group(1))
         quotes = decision_quotes(f.read_text(encoding="utf-8")) if f.exists() else []
         if quotes:
-            said = session_prompts(inp["transcript_path"])
+            said = ([e["prompt"] for e in tool_events(inp.get("session_id")) if "prompt" in e] if CODEX else
+                    session_prompts(inp["transcript_path"]))
             miss = [q for q in quotes if not any(q in s for s in said)]
             if miss:
                 deny(f"제안서 '사용자 결정' 절의 인용이 이 세션의 사용자 입력에 없다: {' / '.join(miss)}. 사용자가 쓴 문장을 "
@@ -329,8 +360,8 @@ def recoverable(inp, root):
     """하네스가 깨졌을 때도 허용하는 행동: 하네스 파일 편집, 읽기와 git 복구"""
     tool, ti = inp.get("tool_name", ""), inp.get("tool_input", {})
     if tool in EDIT_TOOLS:
-        path = rel(ti.get("file_path") or ti.get("notebook_path"), root) or ""
-        return path.startswith((".gate/", ".githooks/"))
+        paths = edit_paths(ti)
+        return bool(paths) and all(x.startswith((".gate/", ".githooks/")) for x in paths)
     if tool in ("Bash", "PowerShell"):
         return is_read(ti.get("command", "").replace("\\", "/"))
     return True
@@ -342,13 +373,20 @@ def tools_log(session):
     return Path(tempfile.gettempdir()) / f"gatekit_tools_{session}.jsonl"
 
 
+def log_tool(inp, **ev):
+    """세션 기록에 한 줄 남긴다. Codex는 턴 번호를 함께 준다"""
+    turn = {"turn": inp["turn_id"]} if inp.get("turn_id") else {}
+    with open(tools_log(inp.get("session_id", "x")), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": time.time(), **turn, **ev}, ensure_ascii=False) + "\n")
+
+
 def record(inp):
     if inp.get("agent_id"):  # 서브에이전트의 호출은 대화 기록에서처럼 세지 않는다
         return
     tool, ti = inp.get("tool_name", ""), inp.get("tool_input") or {}
-    ev = {"ts": time.time(), "tool": tool}
+    ev = {"tool": tool}
     if tool in EDIT_TOOLS:
-        ev["path"] = ti.get("file_path") or ti.get("notebook_path")
+        ev["paths"] = edit_paths(ti)
     elif tool in ("Bash", "PowerShell"):
         ev["command"], ev["bg"] = ti.get("command", ""), bool(ti.get("run_in_background"))
         if ".gate/gate.py" in ev["command"].replace("\\", "/"):  # start가 출력한 새 번호
@@ -357,8 +395,7 @@ def record(inp):
             ev["ids"] = re.findall(r"^([A-Z]+\d{3,}) ", out, re.M)
     else:
         return
-    with open(tools_log(inp.get("session_id", "x")), "a", encoding="utf-8") as f:
-        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    log_tool(inp, **ev)
 
 
 def tool_events(session):
@@ -372,6 +409,35 @@ def tool_events(session):
         except ValueError:  # 병렬 호출이 동시에 써서 깨진 줄
             pass
     return out
+
+
+def event_facts(ev):
+    """세션 기록 한 줄이 다룬 (계획 번호, 고친 파일, 명령)"""
+    cmd = ev.get("command", "").replace("\\", "/")
+    found = set(re.findall(r"\b[A-Z]+\d{3,}\b", cmd)) | set(ev.get("ids", [])) if ".gate/gate.py" in cmd else set()
+    return found, set(ev.get("paths", [])), cmd
+
+
+def codex_facts(inp, launch):
+    """Codex 세션 기록으로 만든, read_transcript와 같은 모양의 사실. stop hook이 막아 이어진 턴은 턴 번호가 같다"""
+    own, edited, own_turn, edited_turn, agents, prompts, launched = set(), set(), set(), set(), set(), [], False
+    for ev in tool_events(inp.get("session_id")):
+        now_ = bool(inp.get("turn_id")) and ev.get("turn") == inp["turn_id"]
+        if "agent" in ev:
+            (agents.add if ev["on"] else agents.discard)(ev["agent"])
+        elif "prompt" in ev:
+            prompts += [ev["prompt"]] if now_ else []
+        else:
+            found, files, cmd = event_facts(ev)
+            own |= found
+            edited |= files
+            if now_:
+                own_turn |= found
+                edited_turn |= files
+                launched = launched or bool(launch.search(cmd))
+    return {"own": own, "edited": edited, "own_turn": own_turn, "edited_turn": edited_turn, "launched": launched,
+            "text": inp.get("last_assistant_message") or "", "prompt": "\n".join(prompts), "notified": False,
+            "agents": agents, "halted": False}
 
 
 def stamp(d):
@@ -507,13 +573,7 @@ def read_transcript(path, launch, bg_exec=None, session=None):
     # PostToolUse는 돌아간 호출에만 걸려 hook이 막은 명령은 기록에 없다
     turn_at = stamp(rows[start]) if rows else None
     for ev in tool_events(session):
-        found, files = set(), set()
-        r = rel(ev.get("path"), ROOT)
-        if r:
-            files.add(r)
-        cmd = ev.get("command", "").replace("\\", "/")
-        if ".gate/gate.py" in cmd:
-            found = set(re.findall(r"\b[A-Z]+\d{3,}\b", cmd)) | set(ev.get("ids", []))
+        found, files, cmd = event_facts(ev)
         own |= found
         edited |= files
         if turn_at is not None and ev.get("ts", 0) >= turn_at:
@@ -547,7 +607,8 @@ def stop_problems(inp):
                        sections, state_def, state_path, LAUNCH)
     from .checks import results
     flow = load()
-    t = read_transcript(inp["transcript_path"], LAUNCH, lambda c: remote_exec_paths(c, flow), inp.get("session_id"))
+    t = (codex_facts(inp, LAUNCH) if CODEX else
+         read_transcript(inp["transcript_path"], LAUNCH, lambda c: remote_exec_paths(c, flow), inp.get("session_id")))
     states = {STATE.relative_to(ROOT).as_posix(), *(state_path(pid) for pid in t["own_turn"])}
     edited, edited_turn = set(t["edited"]), set(t["edited_turn"])
     if t["own_turn"]:  # 이번 턴의 gate 명령이 쓴 상태 파일
@@ -590,7 +651,7 @@ def stop_problems(inp):
                 continue
             problems.append(f"{pid} {p['title']}가 {p['state']}에 머물러 있다. 할 일을 하고 "
                             f"python -X utf8 .gate/gate.py next {pid}로 넘긴다. 사용자 답이 있어야 할 수 있으면 "
-                            "AskUserQuestion으로 묻는다.")
+                            + ("request_user_input으로 묻는다." if CODEX else "AskUserQuestion으로 묻는다."))
         elif st.get("run") and p.get("run") and (t["notified"] or eta_passed(p["run"])):
             spec = next((c for c in st.get("checks", []) if c["check"] == "results"), None)
             if spec:
@@ -704,6 +765,8 @@ def heads(body_):
 
 
 def main(event, root):
+    global ROOT_DIR
+    ROOT_DIR = root
     inp = json.load(sys.stdin)
     if event == "guard":
         try:
@@ -717,13 +780,20 @@ def main(event, root):
                      "(하네스 편집과 읽기, git checkout, restore는 허용된다).")
     elif event == "stop":
         stop(inp)
-    elif event == "record":
+    elif event in ("record", "agent-start", "agent-stop"):
         try:
-            record(inp)
+            if event == "record":
+                record(inp)
+            else:
+                log_tool(inp, agent=inp["agent_id"], on=event == "agent-start")
         except Exception:  # 기록은 막는 hook이 아니다
             pass
     else:
+        if inp.get("agent_id"):  # Codex는 서브에이전트에 넘긴 지시문에도 prompt hook을 부른다. 사용자가 쓴 글이 아니다
+            return
         try:
+            if CODEX and event == "prompt":
+                log_tool(inp, prompt=" ".join(inp.get("prompt", "").split()))
             context(event)
         except Exception as e:  # 주입 hook은 막지 않는다
             emit({"systemMessage": f"gate 주입 hook 오류: {e!r}"})

@@ -19,7 +19,7 @@ COMBOS = Path(__file__).resolve().parent / "combos"
 sys.path.insert(0, str(PLUGIN))
 from gatekit import parts as PT  # noqa: E402
 PY = [sys.executable, "-X", "utf8"]
-ENV = {k: v for k, v in os.environ.items() if k != "GATE_REVIEW"} | {"PYTHONDONTWRITEBYTECODE": "1"}
+ENV = {k: v for k, v in os.environ.items() if k not in ("GATE_REVIEW", "CODEX_THREAD_ID")} | {"PYTHONDONTWRITEBYTECODE": "1"}
 # 실제로 돌아 본 조합. 이 답이면 tests/combos/<이름>.toml 구조가 조립되어야 한다
 ANSWERS = {
     "ml": {"work": "experiment", "run": "remote", "ships": "yes", "failure_cost": "time"},
@@ -63,18 +63,23 @@ class Repo(unittest.TestCase):
     def gate(self, *args):
         return run([*PY, ".gate/gate.py", *args], self.root, env=getattr(self, "env", ENV))
 
-    def fake_reviewer(self):
-        """PATH 앞에 가짜 claude를 둔다. 받은 지시문은 self.prompts(), 옵션은 self.calls()로 읽는다"""
-        d = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, d, True)
-        (d / "fake.py").write_text(FAKE_CLAUDE, encoding="utf-8")
+    def fake_cli(self, name, code):
+        """PATH 앞에 가짜 CLI를 둔다. 받은 지시문은 self.prompts(), 옵션은 self.calls()로 읽는다"""
+        if not hasattr(self, "log"):
+            d = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, d, True)
+            self.log = d / "prompts.jsonl"
+            self.env = ENV | {"PATH": str(d) + os.pathsep + ENV.get("PATH", ""), "GATE_FAKE_LOG": str(self.log)}
+        d = self.log.parent
+        (d / f"{name}.py").write_text(code, encoding="utf-8")
         if os.name == "nt":
-            (d / "claude.bat").write_text(f'@"{sys.executable}" "{d / "fake.py"}" %*\n', encoding="utf-8")
+            (d / f"{name}.bat").write_text(f'@"{sys.executable}" "{d / f"{name}.py"}" %*\n', encoding="utf-8")
         else:
-            (d / "claude").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{d / "fake.py"}" "$@"\n', encoding="utf-8")
-            (d / "claude").chmod(0o755)
-        self.log = d / "prompts.jsonl"
-        self.env = ENV | {"PATH": str(d) + os.pathsep + ENV.get("PATH", ""), "GATE_FAKE_LOG": str(self.log)}
+            (d / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{d / f"{name}.py"}" "$@"\n', encoding="utf-8")
+            (d / name).chmod(0o755)
+
+    def fake_reviewer(self):
+        self.fake_cli("claude", FAKE_CLAUDE)
 
     def reviewer_says(self, ok, missing=()):
         """가짜 검토자가 다음 호출부터 돌려줄 결과"""
@@ -2350,6 +2355,137 @@ class GuardTest(Repo):
                 "print(plan_hash(a, cfg) == plan_hash(b, cfg), plan_hash(a, cfg) == plan_hash(c, cfg))")
         r = run([*PY, "-c", code], self.root)
         self.assertEqual(r.stdout.split(), ["True", "False"], r.stderr)
+
+
+# 검토자 대신 쓰는 codex. exec의 JSON 이벤트를 흉내 낸다. .result에 read가 false면 파일을 읽지 않은 것처럼 답한다
+FAKE_CODEX = '''import json, os, sys
+prompt = sys.stdin.buffer.read().decode("utf-8")
+with open(os.environ["GATE_FAKE_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps({"prompt": prompt, "args": sys.argv[1:]}) + "\\n")
+res = os.environ["GATE_FAKE_LOG"] + ".result"
+out = json.load(open(res, encoding="utf-8")) if os.path.exists(res) else {"pass": True, "missing": []}
+read = out.pop("read", True)
+print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
+if read:
+    print(json.dumps({"type": "item.completed", "item": {"type": "command_execution", "exit_code": 0}}))
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(out)}}))
+'''
+
+
+class CodexTest(Repo):
+    """Codex의 hook 입력(턴 번호, apply_patch, 서브에이전트)과 codex 검토자"""
+
+    def setUp(self):
+        super().setUp()
+        self.setup_harness()
+        self.sid = f"c{uuid.uuid4().hex}"
+        for name in (f"gatekit_tools_{self.sid}.jsonl", f"gatekit_stop_{self.sid}.json"):
+            self.addCleanup((Path(tempfile.gettempdir()) / name).unlink, missing_ok=True)
+
+    def hook(self, event, turn="t1", cwd=None, **inp):
+        r = run([*PY, str(PLUGIN / "hooks" / "run.py"), event, "codex"], cwd or self.root,
+                json.dumps({"session_id": self.sid, "turn_id": turn, "transcript_path": None, **inp}), ENV)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def patch(self, *lines, **kw):
+        text = "\n".join(["*** Begin Patch", *lines, "*** End Patch"])
+        return self.hook("guard", tool_name="apply_patch", tool_input={"command": text}, **kw)
+
+    def bash(self, cmd, event="guard", **kw):
+        return self.hook(event, tool_name="Bash", tool_input={"command": cmd}, **kw)
+
+    def test_패치가_바꾸는_파일을_모두_본다(self):
+        self.assertIn("코드를 고치는 상태인 계획이 없어 src/a.py", self.patch("*** Update File: src/a.py", "@@", "-a", "+b"))
+        self.assertEqual(self.patch("*** Add File: docs/x.md", "+x"), "")
+        self.gate("start", "--kind", "chore", "--title", "t")
+        self.edit("plans/P001.md", ("| 파일 | 바꿀 내용 |\n|---|---|", "| 파일 | 바꿀 내용 |\n|---|---|\n| src/a.py | x |"))
+        self.assertEqual(self.patch("*** Update File: src/a.py", "@@", "-a", "+b"), "")
+        for lines in (["*** Update File: src/a.py", "@@", "-a", "+b", "*** Add File: src/b.py", "+b"],
+                      ["*** Delete File: src/b.py"], ["*** Update File: src/a.py", "*** Move to: src/b.py"]):
+            self.assertIn("src/b.py는 코드를 고치는 상태인 계획의", self.patch(*lines), lines)
+        self.assertIn("하네스 구조 파일", self.patch("*** Update File: .gate/config.toml", "@@", "-a", "+b"))
+        self.assertIn("src/b.py", self.bash("apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: src/b.py\n+b\n*** End Patch\nEOF"))
+        (self.root / "src" / "sub").mkdir()  # 하위 폴더에서 연 세션
+        self.assertIn("src/sub/c.py", self.patch("*** Add File: c.py", "+c", cwd=self.root / "src" / "sub"))
+
+    def test_상태_파일과_세션_기록을_셸로_쓰지_못한다(self):
+        for cmd in ("echo 1 > .gate/state.json", f"echo x >> $env:TEMP/gatekit_tools_{self.sid}.jsonl"):
+            self.assertIn("상태는", self.bash(cmd), cmd)
+
+    def test_인용은_이번_턴에_사용자가_쓴_글에서만_찾는다(self):
+        cmd = 'python -X utf8 .gate/gate.py delegate --quote "알아서 정해" --until 2099-01-01'
+        self.assertIn("이번 턴 사용자 입력에 없다", self.bash(cmd))
+        self.hook("prompt", turn="s1", agent_id="a1", prompt="이건 알아서 정해")  # 서브에이전트에 넘긴 지시문
+        self.assertIn("이번 턴 사용자 입력에 없다", self.bash(cmd, turn="s1"))
+        self.hook("prompt", prompt="이건  알아서 정해")
+        self.assertEqual(self.bash(cmd), "")
+        self.assertIn("이번 턴 사용자 입력에 없다", self.bash(cmd, turn="t2"))
+
+    def test_stop은_이번_턴에_다룬_계획과_커밋하지_않은_코드로_막는다(self):
+        self.gate("start", "--kind", "chore", "--title", "t", "--with", "quick")
+        self.assertNotIn("block", self.hook("stop"))
+        self.bash("python -X utf8 .gate/gate.py status", "record", tool_response="P001 t: RECORD (chore)\r\n")
+        stay = "P001 t가 RECORD에 머물러 있다"
+        self.assertIn(stay, self.hook("stop"))
+        self.assertNotIn(stay, self.hook("stop", turn="t2"))
+        self.write("src/a.py", "a = 1\n")
+        self.hook("record", turn="t2", tool_name="apply_patch",
+                  tool_input={"command": "*** Begin Patch\n*** Add File: src/a.py\n+a = 1\n*** End Patch"})
+        self.assertIn("커밋하지 않은 변경이 있다", self.hook("stop", turn="t2"))
+        self.hook("agent-start", turn="s1", agent_id="a1")
+        self.assertIn("서브에이전트가 아직 돌고 있다", self.hook("stop", turn="t2"))
+        self.hook("agent-stop", turn="s1", agent_id="a1")
+        self.assertIn("커밋하지 않은 변경이 있다", self.hook("stop", turn="t2"))
+
+    def test_세션을_시작하면_할_일을_넣고_서브에이전트에는_넣지_않는다(self):
+        self.gate("start", "--kind", "chore", "--title", "t")
+        self.assertIn("P001 t: IMPLEMENT", self.hook("session", source="startup"))
+        self.assertIn("진행 중인 계획", self.hook("prompt", prompt="x"))
+        self.assertEqual(self.hook("prompt", prompt="x", agent_id="a1"), "")
+
+    def test_Codex를_모르는_예전_엔진에서는_hook이_아무것도_하지_않는다(self):
+        self.edit(".gate/gatekit/hooks.py", ("CODEX = False", "OLD = False"))
+        self.assertEqual(self.patch("*** Add File: src/a.py", "+a"), "")
+
+    def reviewer(self, **env):
+        self.fake_cli("codex", FAKE_CODEX)
+        self.env |= {"CODEX_HOME": str(self.root / "no-home")} | env
+        self.gate("start", "--kind", "feature", "--title", "f")
+        self.edit("plans/P001.md", ("## 요구사항\n", "## 요구사항\n\nok를 둔다.\n"),
+                  ("| 기준 | 확인 방법 |\n|---|---|", "| 기준 | 확인 방법 |\n|---|---|\n| ok | 테스트 |"),
+                  ("## 범위 밖\n", "## 범위 밖\n\n없음\n"))
+
+    def test_Codex_세션에서는_codex를_읽기_전용으로_불러_검토받는다(self):
+        self.reviewer(CODEX_THREAD_ID="x")
+        self.assertIn("검토자 호출 1회(codex 기본 모델", self.gate("next", "P001").stdout)
+        r = self.gate("next", "P001", "--review")
+        self.assertIn("P001 f: PLAN", r.stdout, r.stdout + r.stderr)
+        call = self.calls()[-1]
+        self.assertEqual(call["args"][0], "exec")
+        self.assertEqual(call["args"][call["args"].index("-s") + 1], "read-only")
+        self.assertIn("--ignore-user-config", call["args"])
+        self.assertIn("model_reasoning_effort=high", call["args"])
+        self.assertNotIn("sonnet", call["args"])
+        rev = json.loads((self.root / ".gate" / "state.json").read_text(encoding="utf-8"))["plans"]["P001"]["review"]["SPEC"]
+        self.assertEqual((rev["session"], rev["model"]), ("t1", "codex 기본/high"))
+
+    def test_codex_검토자가_파일을_읽지_않고_답하면_통과로_치지_않는다(self):
+        self.reviewer(CODEX_THREAD_ID="x")
+        Path(str(self.log) + ".result").write_text(json.dumps({"pass": True, "missing": [], "read": False}), encoding="utf-8")
+        r = self.gate("next", "P001", "--review")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("파일을 읽지 못했거나 읽지 않고 답했다", r.stdout)
+
+    def test_review_cli로_검토자를_고정하고_모르는_값은_lint가_알린다(self):
+        self.edit(".gate/config.toml", ("[review]\n", '[review]\ncli = "codex"\ncodex_model = "m1"\n'))
+        self.reviewer()
+        self.assertIn("P001 f: PLAN", self.gate("next", "P001", "--review").stdout)
+        self.assertIn("m1", self.calls()[-1]["args"])
+        self.edit(".gate/config.toml", ('cli = "codex"', 'cli = "other"'))
+        self.assertIn("[review] cli는 claude, codex 중 하나다", self.gate("lint").stdout)
+
+
 
 if __name__ == "__main__":
     unittest.main()

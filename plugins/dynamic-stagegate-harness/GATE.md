@@ -147,7 +147,7 @@ parts.lock에는 부품마다 버전, 출처, 파일 해시(hash), 라이브러�
 | `[kinds.<종류>]` | states(상태 순서), options(start --with로 켤 수 있는 선택), when(상태별 들를 조건), back(상태별로 돌아갈 수 있는 앞 상태), limit(이 종류로 진행할 수 있는 조건), extra_sections(상태가 쓰지 않아도 틀에 넣을 절) |
 | `[states.<상태>]` | todo, checks, sections(이 상태가 쓰는 절), code(true면 코드 편집과 커밋이 열린다), edit("tests"면 code 파일 가운데 `[project] tests` 패턴에 맞는 파일만 고치고 커밋한다), run(true면 gate run을 받는다), review(검토자 지시문), review_when(검토를 걸 종류), review_model(검토자 모델), context(`{context}` 발췌에 담을 파일 목록), review_exempt(`{section, item}`. 그 bullet 항목이 "예"로 시작하면 검토자를 부르지 않는다) |
 | `[sections."<절>"]` | body(계획 틀에 들어갈 표나 bullet) |
-| `[review]` | tools(검토자가 쓰는 도구), model(review_model이 없는 상태의 검토자 모델), effort(검토자 추론 단계. low, medium, high, xhigh, max), timeout(초), cite(`{context}` 발췌에 담을 참조의 정규식 목록. 기본은 계획 번호 꼴), context_full(이 글자 수 이하인 파일은 발췌하지 않고 전문을 담는다. 기본 6000), formats_block(false면 [형식] 지적만 남은 FAIL은 막지 않고 알리기만 한다. 기본 true), docs(`{docs}`에 넣을 문서 경로 목록. 문서 정합성 검토가 견줄 문서다) |
+| `[review]` | tools(검토자가 쓰는 도구), model(review_model이 없는 상태의 검토자 모델), effort(검토자 추론 단계. low, medium, high, xhigh, max. codex에는 max를 xhigh로 넘긴다), cli(검토자로 부를 도구. claude나 codex. 비우면 세션을 연 도구), codex_model(codex 검토자의 모델. 비우면 codex의 기본 모델이고, model과 review_model은 claude에만 쓴다), timeout(초), cite(`{context}` 발췌에 담을 참조의 정규식 목록. 기본은 계획 번호 꼴), context_full(이 글자 수 이하인 파일은 발췌하지 않고 전문을 담는다. 기본 6000), formats_block(false면 [형식] 지적만 남은 FAIL은 막지 않고 알리기만 한다. 기본 true), docs(`{docs}`에 넣을 문서 경로 목록. 문서 정합성 검토가 견줄 문서다) |
 | `[remote]` | host, port, dir(학습 서버), exec_states(gate run 기록이 없어도 ssh로 저장소 코드를 그 자리에서 돌려도 되는 상태), sample_states와 sample_pattern(그 상태에서는 명령에 sample_pattern에 맞는 표본 경로가 들어간 ssh 실행만 연다. experiment 부품은 IMPLEMENT와 results/P###_sample) |
 | `[[stages]]` | n(단계 번호), name, kinds(그 단계에서 시작할 수 있는 종류), exit(다음 단계로 넘어갈 조건 검사 목록), require(그 단계에서 새 계획을 시작하기 전에 통과해야 하는 검사 목록) |
 
@@ -185,7 +185,7 @@ covers 검사는 from 절 표의 첫 칸이 모두 section 절 표의 첫 칸에
 
 command 검사의 `use`는 `[project]`의 test나 affected를 가리키고, affected가 비어 있으면 test를 쓴다. 명령 속 `{files}`는 계획의 코드 파일로 바뀌고, `optional = true`면 명령이 없을 때 통과한다. `expect = "fail"`이면 테스트가 돌고 실패해야 한다. 명령의 프로그램을 찾지 못하거나 종료 코드가 `reject`에 있으면 막는데, `reject`의 기본값은 4, 5, 126, 127이다. 같은 명령과 같은 테스트 파일로 실패를 확인한 기록이 있으면 다시 돌리지 않는다. 그래서 구현한 뒤 back으로 TESTFIRST나 REPRO에 돌아와도 테스트를 고치지 않았다면 다시 넘길 수 있다.
 
-검토자는 사용자 설정, MCP 서버, skill을 읽지 않는 `claude -p` 호출이다. 사용자 설정의 추론 단계도 따르지 않아서 검토자의 추론 단계는 `[review] effort`로 정한다. 호출마다 횟수와 비용이 그 상태의 검토 기록에 쌓이고 `diagnose`의 검토 호출 표에 나온다. 검토자는 지적마다 앞에 [결함]이나 [형식]을 붙인다. [결함]은 고치지 않으면 실행 결과, 판정, 비교가 틀려지는 지적이고, [형식]은 기록 형식, 문구, 출처 표기에 관한 지적이다. 두 표시의 수는 검토 기록의 defects와 formats에 쌓여 부품 성적에 나온다. 형식 지적만 남은 FAIL도 기본으로는 막고, `[review] formats_block = false`면 넘기면서 그 지적을 출력한다. 같은 상태의 검토가 연달아 FAIL한 수는 검토 기록의 fails에 쌓이고 PASS하면 0이 된다. fails가 `[project] review_fail_cap`(기본 3, 0이면 끈다)에 닿으면 다음 검토는 앞 지적이 고쳐졌는지만 본다. 새로 찾은 문제에는 [참고]를 붙이고, [참고]만 남으면 그 지적을 출력하며 넘어간다. 결과 해석을 바꿀 결함은 새로 찾았어도 막는다. 이때 `next`가 구조 점검도 지시한다. 고칠 때마다 더 세밀한 지적이 새로 나오는 검토는 계획보다 검토 지시문이나 검사의 자리가 맞지 않을 가능성이 커서, evolve로 FAIL 기준을 넣거나 세부 확인을 뒤 상태로 옮기게 한다.
+검토자는 사용자 설정, MCP 서버, skill을 읽지 않는 `claude -p`나 `codex exec` 호출이다. Codex 세션(셸에 CODEX_THREAD_ID가 있을 때)에서는 codex를, 그 밖에는 claude를 부르고, 그 도구가 없으면 깔려 있는 쪽을 쓴다. `[review] cli`로 하나를 고정한다. codex는 읽기 전용 샌드박스에서 돌며, 성공한 셸 명령이 하나도 없으면 파일을 읽지 않고 답한 것으로 보고 FAIL로 둔다. codex 호출은 비용을 알려 주지 않아 검토 비용에 0으로 들어간다. 사용자 설정의 추론 단계도 따르지 않아서 검토자의 추론 단계는 `[review] effort`로 정한다. 호출마다 횟수와 비용이 그 상태의 검토 기록에 쌓이고 `diagnose`의 검토 호출 표에 나온다. 검토자는 지적마다 앞에 [결함]이나 [형식]을 붙인다. [결함]은 고치지 않으면 실행 결과, 판정, 비교가 틀려지는 지적이고, [형식]은 기록 형식, 문구, 출처 표기에 관한 지적이다. 두 표시의 수는 검토 기록의 defects와 formats에 쌓여 부품 성적에 나온다. 형식 지적만 남은 FAIL도 기본으로는 막고, `[review] formats_block = false`면 넘기면서 그 지적을 출력한다. 같은 상태의 검토가 연달아 FAIL한 수는 검토 기록의 fails에 쌓이고 PASS하면 0이 된다. fails가 `[project] review_fail_cap`(기본 3, 0이면 끈다)에 닿으면 다음 검토는 앞 지적이 고쳐졌는지만 본다. 새로 찾은 문제에는 [참고]를 붙이고, [참고]만 남으면 그 지적을 출력하며 넘어간다. 결과 해석을 바꿀 결함은 새로 찾았어도 막는다. 이때 `next`가 구조 점검도 지시한다. 고칠 때마다 더 세밀한 지적이 새로 나오는 검토는 계획보다 검토 지시문이나 검사의 자리가 맞지 않을 가능성이 커서, evolve로 FAIL 기준을 넣거나 세부 확인을 뒤 상태로 옮기게 한다.
 
 review 지시문에는 `{plan}`, `{title}`, `{kind}`, `{state}`, `{diff}`, `{context}`, `{docs}`를 쓸 수 있다. `{docs}`는 `[review] docs`의 경로를 쉼표로 이은 글로 바뀌고, `{diff}`와 함께 쓰면 diff 파일 끝에 그 문서들의 diff가 붙는다. doc-review 부품은 기록 상태의 문서 정합성 검토 지시문에 `{docs}`를 쓴다. `{diff}`는 코드 diff를 담아 git 폴더의 gate-review/에 둔 파일의 경로로 바뀐다. 처음에는 계획을 시작한 뒤의 diff 전체를 주고, 같은 계획 내용으로 통과한 뒤에는 그 뒤에 바뀐 코드만 준다. 통과한 뒤 코드가 그대로면 다시 부르지 않고, 계획 내용이 바뀌면 diff 전체를 다시 본다.
 
@@ -207,6 +207,8 @@ review 지시문에는 `{plan}`, `{title}`, `{kind}`, `{state}`, `{diff}`, `{con
 SessionStart는 진행 중인 계획과 할 일, 진행 메모, status_file 절의 항목 머리를 6,000자 안으로 넣는다. hook 출력이 10,000자를 넘으면 Claude Code가 앞 2KB만 넣기 때문이다. 설치된 플러그인의 엔진 버전이 프로젝트의 엔진보다 높으면 갱신도 권한다.
 
 guard와 stop이 막은 기록(guard는 명령 앞 200자 포함), `next`가 통과하지 못한 이유, 막혔던 행동이 통과한 기록은 git 폴더의 gate-events.jsonl에 남아 `diagnose`가 쓴다. 마지막 구조 변경 뒤 끝난 계획이나 guard와 stop이 막은 횟수가 기준을 넘거나, 진행 중인 계획의 검토 fails가 review_fail_cap에 닿았거나, 프로젝트 단계가 바뀌면 SessionStart가 하네스 점검을 권한다. approval이 auto면 에이전트는 묻지 않고 점검해 적용한 뒤 보고한다.
+
+Codex에서는 hooks/codex.json이 같은 hook을 연결한다. Codex의 대화 기록 파일은 형식이 정해져 있지 않아 읽지 않고, 사용자 입력과 도구 호출을 hook이 받을 때 턴 번호와 함께 임시 폴더의 세션 기록(gatekit_tools_<세션>.jsonl)에 남겨 guard와 stop이 그 기록을 본다. 서브에이전트에 넘긴 지시문은 사용자 입력으로 치지 않는다. apply_patch는 패치가 더하고 고치고 지우고 옮기는 파일을 모두 본다.
 
 ## 묶어 적는 파일과 진행 메모
 

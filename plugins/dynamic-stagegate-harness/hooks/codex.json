@@ -1,0 +1,90 @@
+{
+  "description": "dynamic-stagegate-harness: .gate/config.toml이 있는 프로젝트에서만 state machine 검사를 건다(Codex)",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" session codex",
+            "timeout": 30,
+            "additionalContextLimit": 6000
+          },
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" engine codex",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" prompt codex",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" guard codex",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" record codex",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" agent-start codex",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" agent-stop codex",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 \"${PLUGIN_ROOT}/hooks/run.py\" stop codex",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

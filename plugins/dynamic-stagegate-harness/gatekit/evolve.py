@@ -17,7 +17,7 @@ from datetime import datetime
 
 from . import parts as PT
 from . import records, score
-from .checks import (BUILTIN, CHECKS, FIRST_REVIEW, RE_REVIEW, STAGE_CHECKS, TAGS, applies, call_reviewer,
+from .checks import (BUILTIN, CHECKS, CLIS, FIRST_REVIEW, RE_REVIEW, STAGE_CHECKS, TAGS, applies, call_reviewer,
                      load_part_checks)
 from .core import (CFG, CLOSED, GATE_DIR, ROOT, body, bullets, cfg_for, changed_since, git, git_path, head, is_code, now,
                    parse_config, read_events, sections, tables, template_text)
@@ -167,6 +167,8 @@ def lint(cfg):
             bad.append(f"stop_states의 {s}가 [states]에 없다")
     if cfg["review"].get("effort") not in (None, *EFFORTS):
         bad.append(f"[review] effort는 {', '.join(EFFORTS)} 중 하나다(지금 {cfg['review']['effort']})")
+    if cfg["review"].get("cli") not in (None, *CLIS):
+        bad.append(f"[review] cli는 {', '.join(CLIS)} 중 하나다(지금 {cfg['review']['cli']})")
     for st in cfg["stages"]:
         for k in st.get("kinds", []):
             if k not in cfg["kinds"]:

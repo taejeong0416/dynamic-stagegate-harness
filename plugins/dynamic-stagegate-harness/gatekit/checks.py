@@ -13,6 +13,8 @@ import re
 import shlex
 import shutil
 import subprocess
+import tomllib
+from pathlib import Path
 
 from .core import (CFG, CLOSED, GATE_DIR, P, ROOT, bullets, body, cfg_for, changed_since, dirty_code, filled, first, git, git_path,
                    is_code, is_test, listed, new_numbers, now, num_value, pathspecs, plan_entries, plan_files, plan_globs, plan_hash,
@@ -562,7 +564,7 @@ def kept(ctx, spec):
 
 REVIEW_SCHEMA = json.dumps({"type": "object", "properties": {
     "pass": {"type": "boolean"}, "missing": {"type": "array", "items": {"type": "string"}}},
-    "required": ["pass", "missing"]})
+    "required": ["pass", "missing"], "additionalProperties": False})
 
 
 def plan_diff(ctx, base=None):
@@ -720,7 +722,7 @@ def review_check(ctx, st):
         return []
     model = st.get("review_model") or ctx["cfg"]["review"].get("model")
     if not ctx.get("allow_review"):
-        return [f"검토자 호출 1회({model or '기본 모델'}, 약 1분)가 필요하다. next {ctx['pid']} --review로 다시 실행한다"]
+        return [f"검토자 호출 1회({reviewer_name(model, ctx['cfg'])}, 약 1분)가 필요하다. next {ctx['pid']} --review로 다시 실행한다"]
     docs = ctx["cfg"]["review"].get("docs", [])
     fields = {"plan": p["plan"], "title": p["title"], "kind": p["kind"], "state": state, "docs": ", ".join(docs)}
     if uses_diff:
@@ -772,8 +774,73 @@ def review_check(ctx, st):
     return [] if result["pass"] else [f"검토: {m}" for m in result["missing"]] or ["검토: FAIL"]
 
 
+CLIS = ("claude", "codex")  # 검토자로 부를 수 있는 CLI
+
+
+def reviewer_cli(rv):
+    """검토자로 부를 CLI. [review] cli가 있으면 그것을, 없으면 지금 세션의 도구를 쓴다. Codex는 셸 명령에 CODEX_THREAD_ID를
+    넣는다. 그 도구가 깔려 있지 않으면 깔린 쪽을 쓴다"""
+    if rv.get("cli"):
+        return rv["cli"]
+    want = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude"
+    return next((c for c in (want, *CLIS) if shutil.which(c)), want)
+
+
+def reviewer_name(model, cfg):
+    """안내와 검토 기록에 쓰는 검토자 이름. review_model은 Claude의 모델 이름이라 Codex에는 [review] codex_model을 쓴다"""
+    if reviewer_cli(cfg["review"]) == "codex":
+        return f"codex {cfg['review'].get('codex_model') or '기본 모델'}"
+    return model or "기본 모델"
+
+
+# Windows의 샌드박스에서 PowerShell 출력의 한글이 깨져 검토자가 계획 파일을 읽지 못했다
+CODEX_UTF8 = " PowerShell 명령은 모두 [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; 로 시작한다."
+
+
+def codex_review(prompt, rv):
+    """읽기 전용 샌드박스의 codex exec 호출. 사용자 설정(MCP 서버, 모델)은 읽지 않고, Windows 샌드박스 방식만 따른다.
+    파일을 하나도 읽지 않고 판정을 지어낸 일이 있어, 성공한 명령이 없으면 호출 실패로 본다"""
+    schema = git_path("gate-review/schema.json")
+    schema.parent.mkdir(parents=True, exist_ok=True)
+    schema.write_text(REVIEW_SCHEMA, encoding="utf-8")
+    model, effort = rv.get("codex_model"), rv.get("effort")
+    args = ["-m", model] if model else []
+    args += ["-c", f"model_reasoning_effort={'xhigh' if effort == 'max' else effort}"] if effort else []
+    if os.name == "nt":
+        try:
+            home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            box = tomllib.loads((home / "config.toml").read_text(encoding="utf-8")).get("windows", {}).get("sandbox")
+        except (OSError, ValueError):
+            box = None
+        args += ["-c", f"windows.sandbox={box or 'unelevated'}"]
+        prompt += CODEX_UTF8
+    r = subprocess.run([shutil.which("codex") or "codex", "exec", "--ignore-user-config", "--ephemeral", "-s", "read-only", *args,
+                        "--output-schema", str(schema), "--json", "-"],
+                       cwd=ROOT, input=prompt + " 파일은 셸 명령으로 직접 읽고 판정한다.", capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=rv.get("timeout", 600), env=os.environ | {"GATE_REVIEW": "1"})
+    session, answer, read, err = None, None, False, r.stderr.strip()[-200:]
+    for line in r.stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        item = ev.get("item", {}) if ev.get("type") == "item.completed" else {}
+        session = ev.get("thread_id") or session
+        if item.get("type") == "command_execution":
+            read = read or item.get("exit_code") == 0
+        elif item.get("type") == "agent_message":
+            answer = item.get("text")
+        elif ev.get("type") in ("error", "turn.failed"):
+            err = str(ev.get("message") or ev.get("error"))[-200:]
+    if answer is None:
+        raise RuntimeError(f"codex가 답하지 않았다(종료 코드 {r.returncode}): {err}")
+    if not read:
+        raise RuntimeError("codex 검토자가 파일을 읽지 못했거나 읽지 않고 답했다: " + answer[:200])
+    return json.loads(answer), {"session": session, "cost": None, "model": f"codex {model or '기본'}/{effort or '기본'}"}
+
+
 def call_reviewer(prompt, model=None, cfg=None):
-    """읽기 도구만 쓰는 별도 Claude 호출. ({pass, missing}, {session, cost, model}). 호출이 실패하면 FAIL.
+    """읽기만 하는 별도 Claude나 Codex 호출. ({pass, missing}, {session, cost, model}). 호출이 실패하면 FAIL.
     사용자 설정을 읽지 않으므로 추론 단계는 [review] effort로 넘기고, MCP 서버와 skill 목록은 싣지 않는다.
     cfg는 계획이 쓰는 구조 버전이고, 없으면 지금 구조(제안서 검토)다"""
     rv = (cfg or CFG)["review"]
@@ -783,6 +850,8 @@ def call_reviewer(prompt, model=None, cfg=None):
     effort = rv.get("effort")
     err = ""
     try:
+        if reviewer_cli(rv) == "codex":
+            return codex_review(prompt, rv)
         r = subprocess.run([shutil.which("claude") or "claude", "-p", *(["--model", model] if model else []),
                             *(["--effort", effort] if effort else []), "--strict-mcp-config", "--disable-slash-commands",
                             "--setting-sources", "local", "--tools", rv.get("tools", "Read,Grep,Glob"),
