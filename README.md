@@ -4,7 +4,7 @@
 
 Claude Code와 Codex 에이전트의 작업을 단계로 나누고 단계마다 넘어가는 조건을 검사하며, 진행 기록을 근거로 그 단계 구조를 고쳐 가는 하네스 플러그인이다.
 
-![version](https://img.shields.io/badge/version-0.4.4-555)
+![version](https://img.shields.io/badge/version-0.5.0-555)
 ![license](https://img.shields.io/badge/license-MIT-555)
 ![python](https://img.shields.io/badge/python-3.11%2B-555)
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-555)
