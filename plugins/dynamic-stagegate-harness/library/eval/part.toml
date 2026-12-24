@@ -1,6 +1,6 @@
 name = "eval"
 description = "에이전트 경로(behavior, prompt). eval 케이스를 먼저 고정하고 바꾼 뒤 같은 eval로 잰다"
-version = 2
+version = 3
 origin = "library"
 applies_when = {answer = {work = "agent"}}
 
@@ -145,7 +145,7 @@ code = true
 sections = ["변경 파일"]
 todo = [
   "\"변경 파일\" 표대로 프롬프트와 코드를 고친다. eval 케이스는 고치지 않는다. 케이스가 틀려 고쳐야 하면 \"테스트 수정\" 표에 파일과 이유를 쓴다.",
-  "코드 작성은 Agent 도구에 model \"sonnet\"과 effort \"high\"를 주고 계획 파일 경로와 eval 명령을 넘겨 서브에이전트에 맡긴다. 몇 줄만 고치면 직접 쓴다. 돌아온 변경을 확인한다.",
+  "코드 작성은 서브에이전트에 맡기고(Claude Code에서는 model \"sonnet\", effort \"high\") 계획 파일 경로와 eval 명령을 넘긴다. 몇 줄만 고치면 직접 쓴다. 돌아온 변경을 확인한다.",
   "커밋한다.",
 ]
 checks = [

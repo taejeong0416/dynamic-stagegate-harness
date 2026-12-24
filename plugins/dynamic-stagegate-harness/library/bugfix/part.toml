@@ -1,6 +1,6 @@
 name = "bugfix"
 description = "결함 경로(bugfix). 재현, 수정, 확인으로 간다"
-version = 1
+version = 2
 origin = "library"
 applies_when = {any = [{answer = {work = "service"}}, {answer = {work = "agent"}}], not = {answer = {work = "service", solo = "yes"}}}
 
@@ -57,7 +57,7 @@ code = true
 sections = ["원인", "테스트 수정"]
 todo = [
   "\"원인\" 절에 원인과 고친 위치를 쓴다.",
-  "코드 작성은 Agent 도구에 model \"sonnet\"과 effort \"high\"를 주고 계획 파일 경로와 재현 명령을 넘겨 서브에이전트에 맡긴다. 몇 줄만 고치면 직접 쓴다. 돌아온 변경을 확인한다.",
+  "코드 작성은 서브에이전트에 맡기고(Claude Code에서는 model \"sonnet\", effort \"high\") 계획 파일 경로와 재현 명령을 넘긴다. 몇 줄만 고치면 직접 쓴다. 돌아온 변경을 확인한다.",
   "고치고 커밋한다. 재현 명령이 통과해야 넘어간다. REPRO에서 쓴 테스트나 케이스를 고치면 \"테스트 수정\" 표에 파일과 이유를 쓴다.",
 ]
 checks = [

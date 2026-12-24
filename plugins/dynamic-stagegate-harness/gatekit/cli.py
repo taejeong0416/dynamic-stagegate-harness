@@ -11,10 +11,11 @@ from . import evolve, records, score
 from .checks import run_checks, stage_checks, stage_due
 from .core import (CFG, CLOSED, ENGINE, P, PLANS, ROOT, Lock, bullets, cfg_for, cond_holds, git, head, is_code_any,
                    git_path, ignored, is_harness, is_test, kind_states, me, state_path, tracked,
-                   listed, load, log_event, next_state, now, parse_config, plan_entries, plan_text, result_paths, save, sections, snapshot,
+                   clear_memo, listed, load, log_event, memo_lines, next_state, now, parse_config, plan_entries, plan_text, result_paths, save, sections, snapshot,
                    state_def, structure_problems, template_text)
 
 CLI = "python -X utf8 .gate/gate.py"
+MEMO_CAP = 1500  # status와 SessionStart에 보이는 진행 메모의 글자 수. SessionStart 상한 6,000자 안에서 할 일이 잘리지 않게 한다
 
 
 def with_state():
@@ -182,12 +183,14 @@ def cmd_next(a, flow):
     if nxt == "DONE":
         closed(flow)
     save(flow)
+    clear_memo(p)
     if skipped:
         print(f"조건이 맞지 않아 건너뜀: {', '.join(skipped)}")
     if nxt == "DONE":
         print(f"{pid} {p['title']}: 모든 상태를 지났다")
         if records.REC["index"]:
             print(f"  계획 색인 {records.REC['index']}에 행을 더했다. {with_state()}커밋한다")
+        print("  다음 작업은 새 세션에서 시작하도록 사용자에게 권한다. 이 세션에서 이어 하면 끝난 계획의 대화가 컨텍스트에 남는다")
     else:
         show_todo(pid, p)
 
@@ -452,6 +455,9 @@ def status_text(flow, only=None):
         lines.append(f"{pid} {p['title']}: {p['state']} ({p['kind']}{tag}, 계획 파일 {p['plan']})")
         lines.append("  " + path_bar(p))
         lines += ["  - " + t for t in todo(p)]
+        memo = "\n".join("    " + x for x in memo_lines(p))
+        if memo:
+            lines.append("  진행 메모:\n" + (memo if len(memo) <= MEMO_CAP else memo[:MEMO_CAP] + "…(전문은 계획 파일)"))
         if p.get("run"):
             lines.append(f"  실행 기록: {p['run']['eta']}쯤 끝남({p['run']['basis']})")
     return "\n".join(lines)

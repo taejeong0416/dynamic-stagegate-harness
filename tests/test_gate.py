@@ -188,7 +188,7 @@ class InstallTest(Repo):
         self.assertNotIn("조건이 맞는다", out)
         self.edit(".gate/local.toml", ('work = "service"', 'work = "agent"\ntests = "yes"'))
         out = self.gate("parts").stdout
-        self.assertIn("- feature v3 (library): 기능 경로(feature, refactor). 명세, 계획, 구현, 테스트, 기록으로 간다 "
+        self.assertIn("- feature v4 (library): 기능 경로(feature, refactor). 명세, 계획, 구현, 테스트, 기록으로 간다 "
                       "[조건이 거짓이 됐다(답 work = service, 아님(답 solo = yes)). 제거 제안서를 검토한다]", out)
         self.assertIn("(조건: 답 work = agent) [조건이 맞는다. 추가 제안서를 검토한다]", out)
 
@@ -1660,6 +1660,28 @@ class FeatureTest(Repo):
         self.gate("next", "P001", "--review")
         r = self.gate("next", "P001")  # 테스트가 바뀌어 실패를 다시 확인해야 한다
         self.assertIn("실패해야 하는데 종료 코드가 0", r.stdout)
+
+    def test_진행_메모는_할_일과_함께_보이고_상태를_넘기면_비운다(self):
+        self.gate("start", "--kind", "feature", "--title", "f")
+        self.assertNotIn("진행 메모", self.gate("status").stdout)
+        plan = self.root / "plans" / "P001.md"
+        self.edit("plans/P001.md", ("- 실패한 시도와 이유:", "- 실패한 시도와 이유:\n  - 캐시를 껐지만 느렸다"), ("- 정한 것:", "- 정한 것: A로 한다"))
+        out = self.gate("status").stdout
+        self.assertIn("  진행 메모:\n    - 실패한 시도와 이유:\n      - 캐시를 껐지만 느렸다\n    - 정한 것: A로 한다\n", out)
+        self.assertNotIn("다음 할 일:", out)
+        session = run([*PY, str(PLUGIN / "hooks" / "run.py"), "session"], self.root, "{}", ENV | {"CLAUDE_PROJECT_DIR": str(self.root)})
+        self.assertIn("캐시를 껐지만 느렸다", json.loads(session.stdout)["hookSpecificOutput"]["additionalContext"])
+        self.gate("next", "P001")  # 넘어가지 못하면 남는다
+        self.assertIn("캐시를 껐지만", plan.read_text(encoding="utf-8"))
+        self.edit("plans/P001.md", ("## 요구사항\n", "## 요구사항\n\nok를 둔다.\n"),
+                  ("| 기준 | 확인 방법 |\n|---|---|", "| 기준 | 확인 방법 |\n|---|---|\n| ok가 있다 | 새 테스트 |"),
+                  ("## 범위 밖\n", "## 범위 밖\n\n없음\n"), ("- 다음 할 일:", "- 다음 할 일: " + "가" * 2000))
+        self.assertIn("…(전문은 계획 파일)", self.gate("status").stdout)
+        self.assertIn("P001 f: PLAN", self.gate("next", "P001", "--review").stdout)
+        self.assertTrue(plan.read_text(encoding="utf-8").endswith("## 진행 메모\n\n- 실패한 시도와 이유:\n- 정한 것:\n- 다음 할 일:\n"))
+        self.assertIn("ok를 둔다.", plan.read_text(encoding="utf-8"))
+        self.edit("plans/P001.md", ("- 정한 것:\n", ""))  # 메모는 통과 조건이 아니다
+        self.assertNotIn("진행 메모", self.gate("next", "P001").stdout)
 
 
 class SoloTest(Repo):

@@ -17,7 +17,7 @@ import subprocess
 from .core import (CFG, CLOSED, GATE_DIR, P, ROOT, bullets, body, cfg_for, changed_since, dirty_code, filled, first, git, git_path,
                    is_code, is_test, listed, new_numbers, now, num_value, pathspecs, plan_entries, plan_files, plan_globs, plan_hash,
                    plan_text, result_paths, result_status, sections, snapshot,
-                   tables)
+                   swap_section, tables)
 
 CHECKS = {}
 
@@ -737,6 +737,8 @@ def review_check(ctx, st):
     prompt = st["review"].format(**fields)
     passed = git_path(f"gate-review/{ctx['pid']}-{state}-passed.md")
     passed.parent.mkdir(parents=True, exist_ok=True)
+    memo = ctx["cfg"]["project"]["memo_section"]
+    kept = swap_section(text, memo, "\n") if memo else text  # 진행 메모는 검토할 내용이 아니다
     cap = ctx["cfg"]["project"].get("review_fail_cap", 0)
     closing = bool(rev) and not rev["pass"] and cap and rev.get("fails", 0) >= cap
     if rev and not rev["pass"] and rev.get("missing"):
@@ -744,7 +746,7 @@ def review_check(ctx, st):
             m for m in rev["missing"] if not m.lstrip().startswith(NOTE))
     elif rev and rev["pass"] and not same and not rev.get("exempt") and passed.exists():
         f = git_path(f"gate-review/{ctx['pid']}-{state}-change.diff")
-        f.write_text("\n".join(difflib.unified_diff(passed.read_text(encoding="utf-8").splitlines(), text.splitlines(),
+        f.write_text("\n".join(difflib.unified_diff(passed.read_text(encoding="utf-8").splitlines(), kept.splitlines(),
                                                     "통과한 원문", "지금 계획", lineterm="")) + "\n", encoding="utf-8")
         prompt += CHANGE_REVIEW.format(diff=rel_path(f))
     else:  # 첫 검토. 통과한 원문이 없는 옛 기록과 면제로 넘긴 기록도 여기로 온다
@@ -764,7 +766,7 @@ def review_check(ctx, st):
                                          "missing": result["missing"], "at": now(), **meta, "calls": calls + 1, "fails": fails,
                                          "spent": round(spent + (meta.get("cost") or 0), 6), **tags}
     if result["pass"]:
-        passed.write_text(text, encoding="utf-8")
+        passed.write_text(kept, encoding="utf-8")
     if uses_diff:  # 다음 검토의 diff 시작점. 실패하면 앞에서 통과한 시점을 그대로 둔다
         p["review"][state]["upto"] = git("rev-parse", "--short", "HEAD").strip() if result["pass"] else base
     return [] if result["pass"] else [f"검토: {m}" for m in result["missing"]] or ["검토: FAIL"]

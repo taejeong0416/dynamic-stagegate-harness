@@ -45,6 +45,8 @@ DEFAULTS = {
     "bundle": [".aac", ".avif", ".flac", ".gif", ".ico", ".jpeg", ".jpg", ".m4a", ".mov", ".mp3", ".mp4", ".ogg", ".otf",
                ".pdf", ".png", ".ttf", ".wav", ".webm", ".webp", ".woff", ".woff2"],
     "unreviewed": [],
+    # 상태 중간의 메모를 적는 절. status와 SessionStart가 할 일과 함께 보이고, next가 상태를 넘길 때 비운다
+    "memo_section": "",
     # 구조 변경(adopt) 승인 방식. auto는 check-proposal(lint, 재생, 검토자)을 통과하면 에이전트가 바로 적용하고,
     # user는 사용자가 이번 턴에 승인한 문장을 --approved로 받아야 적용한다
     "approval": "auto",
@@ -468,9 +470,32 @@ def structure_problems(p, text):
     ts, ss = sections(tpl), sections(text)
     for sec, lines in ts.items():
         for k in bullets(lines):
-            if k not in bullets(ss.get(sec, [])):
+            if sec != cfg_for(p)["project"]["memo_section"] and k not in bullets(ss.get(sec, [])):
                 miss.append(f"'{sec}' 절의 '{k}' 항목이 없다")
     return miss
+
+
+def swap_section(text, sec, new):
+    """절 하나의 내용을 new로 바꾼 글"""
+    return re.sub(rf"(^## {re.escape(sec)}[ \t]*\n).*?(?=^## |\Z)", lambda m: m.group(1) + new, text, count=1, flags=re.S | re.M)
+
+
+def memo_lines(p):
+    """진행 메모 절에 적은 줄. 값이 없는 항목은 뺀다"""
+    sec = cfg_for(p)["project"]["memo_section"]
+    lines = body(sections(plan_text(p)).get(sec, [])) if sec and (ROOT / p["plan"]).exists() else []
+    return [x for i, x in enumerate(lines) if not re.fullmatch(r"- [^:]+:\s*", x) or lines[i + 1:i + 2] and lines[i + 1][:1].isspace()]
+
+
+def clear_memo(p):
+    """진행 메모 절을 틀로 되돌린다. 줄바꿈 문자는 파일에 있던 것을 쓴다"""
+    if not memo_lines(p):
+        return
+    cfg, f = cfg_for(p), ROOT / p["plan"]
+    sec, crlf = cfg["project"]["memo_section"], b"\r\n" in f.read_bytes()
+    empty = cfg["sections"].get(sec, {}).get("body", "").strip("\n")
+    text = swap_section(plan_text(p), sec, f"\n{empty}\n\n" if empty else "\n").rstrip("\n") + "\n"
+    f.write_text(text, encoding="utf-8", newline="\r\n" if crlf else "\n")
 
 
 def locked_sections(cfg):
