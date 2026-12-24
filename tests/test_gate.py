@@ -2486,6 +2486,52 @@ class CodexTest(Repo):
         self.assertIn("[review] cli는 claude, codex 중 하나다", self.gate("lint").stdout)
 
 
+class ConnectTest(Repo):
+    """설치된 도구를 찾아 플러그인을 연결하는 스크립트"""
+    FAKE = '''import json, os, sys
+from pathlib import Path
+cli, args = os.environ["GATE_FAKE_CLI_" + Path(sys.argv[0]).stem.upper()], sys.argv[1:]
+with open(os.environ["GATE_FAKE_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps([cli, *args]) + "\\n")
+'''
+
+    def test_깔린_도구만_보고_연결되지_않은_도구에_설치한다(self):
+        name = "dynamic-stagegate-harness"
+        version = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+        for cli in ("claude", "codex"):
+            self.fake_cli(cli, self.FAKE)
+            self.env[f"GATE_FAKE_CLI_{cli.upper()}"] = cli
+        self.env |= {"CLAUDE_CONFIG_DIR": str(self.root / "c"), "CODEX_HOME": str(self.root / "x")}
+        self.write("c/plugins/known_marketplaces.json", json.dumps({name: {}}))
+        self.write("c/plugins/installed_plugins.json", json.dumps({"plugins": {f"{name}@{name}": [{"version": version}]}}))
+
+        def connect(*args):
+            r = run([*PY, str(PLUGIN / "scripts" / "connect.py"), *args], self.root, env=self.env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+        out = connect()
+        self.assertIn(f"Claude Code: 연결됨({version})", out)
+        self.assertIn("Codex: 연결 안 됨", out)
+        self.assertFalse(self.log.exists())
+        self.assertIn("/hooks에서", connect("--install", "--source", "D"))
+        self.assertEqual(self.calls(), [["codex", "plugin", "marketplace", "add", "D"], ["codex", "plugin", "add", f"{name}@{name}"]])
+        self.write("x/config.toml", f'[marketplaces.{name}]\nsource = "D"\n[plugins."{name}@{name}"]\nenabled = true\n')
+        (self.root / "x" / "plugins" / "cache" / name / name / "0.1.0").mkdir(parents=True)
+        self.assertIn("Codex: 버전이 낮음(0.1.0", connect())
+        connect("--install")
+        self.assertEqual(self.calls()[-2], ["codex", "plugin", "marketplace", "upgrade", name])
+
+    def test_두_도구의_플러그인_버전과_hook_이벤트가_맞는다(self):
+        a, b = (json.loads((PLUGIN / d / "plugin.json").read_text(encoding="utf-8")) for d in (".claude-plugin", ".codex-plugin"))
+        self.assertEqual((a["name"], a["version"], a["description"]), (b["name"], b["version"], b["description"]))
+        claude, codex = (json.loads((PLUGIN / "hooks" / f).read_text(encoding="utf-8"))["hooks"] for f in ("hooks.json", "codex.json"))
+        self.assertEqual(set(codex) - set(claude), {"SubagentStart", "SubagentStop"})
+        self.assertEqual(set(claude) - set(codex), set())
+        for groups in codex.values():  # Codex는 args를 읽지 않아 명령 한 줄에 다 적어야 한다
+            for h in (h for g in groups for h in g["hooks"]):
+                self.assertNotIn("args", h)
+                self.assertRegex(h["command"], r"run\.py\" [a-z-]+ codex$")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -81,6 +81,31 @@ Python 3.11 이상과 git이 필요하다.
 5. 이어지는 목적 인터뷰에 답한다. 답은 `.gate/PROFILE.md`에 남고 첫 구조 조정에 쓰인다.
 6. statusline에 계획 상태를 띄울지 고른다. 띄우면 사용자 설정의 statusLine이 바뀌고, 이미 쓰던 statusLine이 있으면 그 출력 아래에 계획 줄이 붙는다.
 
+### Codex에서 쓰기
+
+엔진과 계획은 프로젝트의 `.gate/`에 하나만 있고 Claude Code와 Codex가 함께 쓴다. 한 도구에서 시작한 계획을 다른 도구에서 이어서 할 수 있다. 위 순서로 Claude Code에 먼저 설치했으면 setup이 이 컴퓨터에 깔린 도구를 찾아 Codex도 연결할지 묻는다. Codex만 쓰거나 직접 연결할 때는 아래 순서를 따른다.
+
+1. 마켓플레이스를 추가한다.
+   ```
+   codex plugin marketplace add taejeong0416/dynamic-stagegate-harness
+   ```
+2. 플러그인을 설치한다.
+   ```
+   codex plugin add dynamic-stagegate-harness@dynamic-stagegate-harness
+   ```
+3. Codex를 새로 열고 `/hooks`에서 이 플러그인의 hook을 확인한 뒤 신뢰한다. 신뢰하기 전에는 Codex가 hook을 돌리지 않아 커밋 검사만 걸린다. 플러그인을 갱신하면 다시 신뢰해야 한다.
+4. 하네스가 없는 프로젝트이면 setup skill로 설치해 달라고 한다.
+
+`python -X utf8 plugins/dynamic-stagegate-harness/scripts/connect.py`는 도구마다 연결 상태를 보이고, `--install`을 붙이면 연결되지 않은 도구에 위 1번과 2번을 대신 실행한다.
+
+Codex의 workspace-write 샌드박스는 `.git` 폴더 쓰기와 네트워크를 막는다. gate 명령은 `.git`에 잠금과 기록을 쓰고 검토자는 네트워크를 쓰므로, 이 샌드박스에서는 gate 명령을 샌드박스 밖에서 돌리도록 승인해야 한다. 매번 승인하지 않으려면 `~/.codex/rules/default.rules`에 아래 규칙을 더한다. gate 명령은 계획 파일에 적힌 테스트 명령도 실행하므로, 이 규칙을 넣으면 그 명령도 승인 없이 샌드박스 밖에서 돈다.
+
+```
+prefix_rule(pattern = ["python", "-X", "utf8", ".gate/gate.py"], decision = "allow")
+```
+
+statusline은 Claude Code에서만 쓸 수 있다.
+
 플러그인을 사용자 범위로 설치해도 `.gate/config.toml`이 없는 프로젝트에서는 hook이 아무것도 하지 않는다.
 
 ## 주요 기능
