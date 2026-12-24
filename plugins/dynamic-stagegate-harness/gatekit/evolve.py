@@ -717,7 +717,7 @@ def weakened(old, new):
 LOOSEN = {
     "project": {"less": ["code", "tracked", "stop_states", "status_sections", "harness", "protected", "tests",
                          "pre_commit"],
-                "more": ["unreviewed"], "up": ["max_visits", "review_every_plans", "review_every_events"],
+                "more": ["unreviewed", "bundle"], "up": ["max_visits", "review_every_plans", "review_every_events"],
                 "cleared": ["test", "affected", "decisions_file", "status_file"]},
     "review": {"more": ["tools"]},
     "remote": {"more": ["exec_states"], "cleared": ["host"]},

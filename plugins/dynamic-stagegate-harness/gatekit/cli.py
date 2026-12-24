@@ -11,7 +11,7 @@ from . import evolve, records, score
 from .checks import run_checks, stage_checks, stage_due
 from .core import (CFG, CLOSED, ENGINE, P, PLANS, ROOT, Lock, bullets, cfg_for, cond_holds, git, head, is_code_any,
                    git_path, ignored, is_harness, is_test, kind_states, me, state_path, tracked,
-                   load, log_event, next_state, now, parse_config, plan_files, plan_text, result_paths, save, sections, snapshot,
+                   listed, load, log_event, next_state, now, parse_config, plan_entries, plan_text, result_paths, save, sections, snapshot,
                    state_def, structure_problems, template_text)
 
 CLI = "python -X utf8 .gate/gate.py"
@@ -485,12 +485,13 @@ def cmd_pre_commit(a, flow):
         for pid, p in flow["plans"].items():
             if p["state"] not in CLOSED and state_def(p).get("code"):
                 s, cfg = sections(plan_text(p)), cfg_for(p)
-                files = plan_files(s, cfg)
+                entries = plan_entries(s, cfg)
+                files = [f for f in code if listed(f, entries)]
                 if state_def(p).get("edit") == "tests":
                     tests_state |= {f: f"{pid} {p['state']}" for f in files if not is_test(f, cfg)}
                     files = [f for f in files if is_test(f, cfg)]
                 allowed |= set(files)
-                if set(code) & set(files) and limit_problem(p, s):
+                if files and limit_problem(p, s):
                     fail.append(f"{pid}: {limit_problem(p, s)}")
         for f in code:
             if f in allowed:

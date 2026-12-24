@@ -193,14 +193,14 @@ def rel(path, root):
 
 def code_gate(path, flow):
     """코드 파일 path를 고칠 수 없는 이유나 None. 코드 상태인 계획의 files_section에 적은 파일만 열린다"""
-    from .core import P, code_open, open_files, tests_only
+    from .core import P, code_open, listed, open_files, tests_only
     if not code_open(flow):
         return (f"코드를 고치는 상태인 계획이 없어 {path} 수정을 막았다. python -X utf8 .gate/gate.py status로 상태를 보고, "
                 "계획을 시작하거나 next로 코드 상태까지 진행한다.")
     if tests_only(flow, path):
         return tests_only(flow, path)
     opened = open_files(flow)
-    if path not in opened:
+    if not listed(path, opened):
         return (f"{path}는 코드를 고치는 상태인 계획의 '{P['files_section']}' 절에 없어 수정을 막았다. 고칠 계획의 표에 먼저 "
                 f"적는다(지금 열린 파일: {', '.join(sorted(opened)) or '없음'}).")
     return None

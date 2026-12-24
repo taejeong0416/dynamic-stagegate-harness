@@ -207,3 +207,7 @@ review 지시문에는 `{plan}`, `{title}`, `{kind}`, `{state}`, `{diff}`, `{con
 SessionStart는 진행 중인 계획과 할 일, status_file 절의 항목 머리를 6,000자 안으로 넣는다. hook 출력이 10,000자를 넘으면 Claude Code가 앞 2KB만 넣기 때문이다. 설치된 플러그인의 엔진 버전이 프로젝트의 엔진보다 높으면 갱신도 권한다.
 
 guard와 stop이 막은 기록(guard는 명령 앞 200자 포함), `next`가 통과하지 못한 이유, 막혔던 행동이 통과한 기록은 git 폴더의 gate-events.jsonl에 남아 `diagnose`가 쓴다. 마지막 구조 변경 뒤 끝난 계획이나 guard와 stop이 막은 횟수가 기준을 넘거나, 진행 중인 계획의 검토 fails가 review_fail_cap에 닿았거나, 프로젝트 단계가 바뀌면 SessionStart가 하네스 점검을 권한다. approval이 auto면 에이전트는 묻지 않고 점검해 적용한 뒤 보고한다.
+
+## 묶어 적는 파일
+
+files_section에는 고칠 파일을 하나씩 적는다. `[project] bundle`에 있는 확장자의 파일은 `폴더/*.확장자`로 묶어 적을 수 있고, 그 폴더 바로 아래의 파일만 열린다. 기본값은 diff로 읽을 수 없는 이미지, 소리, 영상, 글꼴, PDF 확장자다. limit의 max_files는 묶음 하나를 파일 하나로 센다. 폴더만 적거나 그 밖의 `*` 경로를 적으면 files_listed가 막는다.

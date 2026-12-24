@@ -15,8 +15,9 @@ import shutil
 import subprocess
 
 from .core import (CFG, CLOSED, GATE_DIR, P, ROOT, bullets, body, cfg_for, changed_since, dirty_code, filled, first, git, git_path,
-                   is_code, is_test, new_numbers, now, num_value, plan_files, plan_globs, plan_hash, plan_text, result_paths, result_status,
-                   sections, snapshot, tables)
+                   is_code, is_test, listed, new_numbers, now, num_value, pathspecs, plan_entries, plan_files, plan_globs, plan_hash,
+                   plan_text, result_paths, result_status, sections, snapshot,
+                   tables)
 
 CHECKS = {}
 
@@ -86,19 +87,21 @@ def files_listed(ctx, spec):
     where = f"'{ctx['cfg']['project']['files_section']}' 절"
     globs = plan_globs(ctx["s"], ctx["cfg"])
     if globs:
-        return [f"{where}에 *로 묶어 적은 경로가 있다: {', '.join(globs)}. 편집과 커밋은 적은 파일만 열리므로 파일마다 한 행씩 적는다"]
-    return [] if plan_files(ctx["s"], ctx["cfg"]) else [f"{where}에 config의 code 패턴에 맞는 파일이 없다"]
+        return [f"{where}에 묶어 적은 경로가 있다: {', '.join(globs)}. 편집과 커밋은 적은 파일만 열리므로 파일마다 한 행씩 적는다. "
+                f"이미지나 소리 같은 바이너리 파일({', '.join(ctx['cfg']['project']['bundle'])})은 `폴더/*.확장자`로 묶을 수 있다"]
+    return [] if plan_entries(ctx["s"], ctx["cfg"]) else [f"{where}에 config의 code 패턴에 맞는 파일이 없다"]
 
 
 @check
 def files_changed(ctx, spec):
     """적은 코드 파일이 이 상태에 처음 들어온 뒤의 커밋에서 모두 바뀌었다. any = true면 하나 이상"""
     since = first(ctx["p"], ctx["state"])["commit"]
-    files = plan_files(ctx["s"], ctx["cfg"])
-    changed = changed_since(since, *files) if files else set()
+    files = plan_entries(ctx["s"], ctx["cfg"])
+    changed = changed_since(since, *pathspecs(files)) if files else set()
     if spec.get("any"):
         return [] if changed else [f"적은 코드 파일 중 {ctx['state']}에 들어온 뒤 커밋에서 바뀐 것이 없다"]
-    return [f"{f}가 {ctx['state']}에 들어온 뒤 커밋에서 바뀌지 않았다" for f in files if f not in changed]
+    return [f"{f}가 {ctx['state']}에 들어온 뒤 커밋에서 바뀌지 않았다" for f in files
+            if f not in changed and not any(listed(x, [f]) for x in changed)]
 
 
 @check
@@ -263,11 +266,11 @@ def command(ctx, spec):
 def code_unchanged(ctx, spec):
     """이 상태에 들어온 뒤 계획의 코드 파일에 커밋도, 커밋하지 않은 변경도 없다. 결과가 앞 상태에서 검사받은 코드에서
     나왔는지 본다. 바뀌었으면 코드 상태로 돌아가 다시 지난 뒤 다시 실행한다"""
-    files = plan_files(ctx["s"], ctx["cfg"])
+    files = plan_entries(ctx["s"], ctx["cfg"])
     if not files:
         return []
     since = ctx["p"]["entered"][ctx["state"]]["commit"]
-    moved, loose = sorted(changed_since(since, *files)), sorted({f for _, f in dirty_code(ctx["cfg"]) if f in files})
+    moved, loose = sorted(changed_since(since, *pathspecs(files))), sorted({f for _, f in dirty_code(ctx["cfg"]) if listed(f, files)})
     if moved and not loose and others_grew(ctx["pid"], since, moved):
         from .core import log_event
         note = (f"{', '.join(moved)}는 {ctx['state']}에 들어온 뒤 다른 계획의 커밋이 줄을 더하기만 했다. 더한 줄이 이 계획의 실행 "
@@ -427,9 +430,9 @@ def test_edits(ctx, spec):
     base = p.get("first_passed", {}).get(st) if st else None
     after = f"{st}를 넘긴 뒤" if base else "계획을 시작한 뒤"
     base = base or p["entered"]["_start"]["commit"]
-    listed = set(plan_files(ctx["s"], ctx["cfg"]))
+    named = set(plan_files(ctx["s"], ctx["cfg"]))
     files = [f for f in git("diff", "--name-only", "--diff-filter=DMRT", f"{base}..HEAD").splitlines()
-             if is_test(f, ctx["cfg"]) and f in listed]
+             if is_test(f, ctx["cfg"]) and f in named]
     noted = {r[0].strip("` ") for t in tables(sec(ctx, spec)) for r in filled(t)}
     return [f"{f}는 {after} 고치거나 지운 테스트 파일이다. '{spec['section']}' 표에 파일과 고친 이유를 쓴다"
             for f in files if f not in noted]
@@ -567,13 +570,13 @@ def plan_diff(ctx, base=None):
     머리에 범위와, 계획을 시작한 뒤 '변경 파일' 표와 다르게 바뀐 파일을 적는다"""
     p, files_section = ctx["p"], ctx["cfg"]["project"]["files_section"]
     start = p["entered"]["_start"]["commit"]
-    listed, changed = plan_files(ctx["s"], ctx["cfg"]), changed_since(start)
+    files, changed = plan_entries(ctx["s"], ctx["cfg"]), changed_since(start)
     code = sorted(f for f in changed if is_code(f, ctx["cfg"]))
-    target = listed or code
+    target = pathspecs(files) or code
     scope = f"{base}..HEAD, 앞 검토를 통과한 뒤의 변경만" if base else f"{start}..HEAD, 계획을 시작한 뒤의 커밋"
     head = [f"# {ctx['pid']} 코드 diff ({scope}, '{files_section}' 표의 파일)",
-            f"# 표에 있는데 바뀌지 않은 파일: {', '.join(f for f in listed if f not in changed) or '없음'}",
-            f"# 표에 없는데 바뀐 코드 파일(다른 계획의 변경일 수 있다): {', '.join(f for f in code if f not in listed) or '없음'}",
+            f"# 표에 있는데 바뀌지 않은 파일: {', '.join(f for f in files if not any(listed(x, [f]) for x in changed)) or '없음'}",
+            f"# 표에 없는데 바뀐 코드 파일(다른 계획의 변경일 수 있다): {', '.join(f for f in code if not listed(f, files)) or '없음'}",
             ""]
     body_ = git("diff", f"{base or start}..HEAD", "--", *target) if target else ""
     return "\n".join(head) + body_, body_
@@ -589,7 +592,7 @@ def unreviewed_parent(ctx):
         return ""
     start = first(q, st)["commit"]
     end = q["history"][-1][2] if q["state"] in CLOSED else "HEAD"
-    files = plan_files(sections(plan_text(q)), cfg_for(q))
+    files = pathspecs(plan_entries(sections(plan_text(q)), cfg_for(q)))
     d = git("diff", f"{start}..{end}", "--", *files) if files else ""
     return (f"\n\n# 부모 계획 {pid}의 검토받지 않은 코드(가벼운 실행으로 {st} 검토를 건너뜀, {start}..{end}). 이 계획의 결과가 "
             f"이 코드에 기대므로 함께 본다\n{d}") if d.strip() else ""

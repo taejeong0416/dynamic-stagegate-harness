@@ -41,6 +41,9 @@ DEFAULTS = {
     # 같은 상태의 검토가 연달아 이만큼 FAIL하면 next가 구조 점검을 지시하고 SessionStart도 점검을 권한다. 0이면 끈다
     "review_fail_cap": 3,
     "files_section": "변경 파일",
+    # files_section에 `폴더/*.확장자`로 묶어 적을 수 있는 확장자. diff로 읽을 수 없는 바이너리 파일만 두고, 코드 파일은 하나씩 적는다
+    "bundle": [".aac", ".avif", ".flac", ".gif", ".ico", ".jpeg", ".jpg", ".m4a", ".mov", ".mp3", ".mp4", ".ogg", ".otf",
+               ".pdf", ".png", ".ttf", ".wav", ".webm", ".webp", ".woff", ".woff2"],
     "unreviewed": [],
     # 구조 변경(adopt) 승인 방식. auto는 check-proposal(lint, 재생, 검토자)을 통과하면 에이전트가 바로 적용하고,
     # user는 사용자가 이번 턴에 승인한 문장을 --approved로 받아야 적용한다
@@ -135,9 +138,9 @@ def cond_holds(cond, p, s, cfg):
             since = p.get("entered", {}).get("_start", {}).get("commit") or head()
             files = changed_since(since) | {x for _, x in dirty()}
             text = "\n".join(line for lines in s.values() for line in lines)
-            ok = any(match(f, v) and f in text for f in files)
+            ok = any(match(f, v) and (f in text or listed(f, plan_bundles(s, cfg))) for f in files)
         elif key == "max_files":
-            ok = len(plan_files(s, cfg)) <= v
+            ok = len(plan_entries(s, cfg)) <= v  # 묶음은 한 행을 하나로 센다
         elif key == "not":
             ok = not cond_holds(v, p, s, cfg)
         elif key == "any":
@@ -372,11 +375,11 @@ def tests_only(flow, path):
 
 
 def open_files(flow):
-    """코드 편집이 열린 파일: 코드 상태인 계획의 files_section에 적은 파일(pre-commit과 같은 기준)"""
+    """코드 편집이 열린 파일과 묶음: 코드 상태인 계획의 files_section에 적은 것(pre-commit과 같은 기준). listed로 견준다"""
     out = set()
     for p in flow["plans"].values():
         if p["state"] not in CLOSED and state_def(p).get("code"):
-            out |= set(plan_files(sections(plan_text(p)), cfg_for(p)))
+            out |= set(plan_entries(sections(plan_text(p)), cfg_for(p)))
     return out
 
 
@@ -557,9 +560,39 @@ def plan_files(s, cfg=None):
     return sorted({t for t in PATH_TOKEN.findall(files_text(s, cfg)) if is_code(t, cfg)})
 
 
+def is_bundle(t, cfg=None):
+    """`폴더/*.확장자` 꼴이고 확장자가 [project] bundle에 있는 묶음인가"""
+    folder, _, name = t.rpartition("/")
+    return bool(folder) and "*" not in folder and name[:1] == "*" and name[1:].lower() in (cfg or CFG)["project"]["bundle"]
+
+
+def plan_bundles(s, cfg=None):
+    """files_section에 `폴더/*.확장자`로 적은 묶음"""
+    return sorted({t for t in GLOB_TOKEN.findall(files_text(s, cfg)) if is_code(t, cfg) and is_bundle(t, cfg)})
+
+
+def plan_entries(s, cfg=None):
+    """계획이 고치겠다고 적은 파일과 묶음. 경로가 드는지는 listed로, git에 넘길 때는 pathspecs로 바꿔 쓴다"""
+    return plan_files(s, cfg) + plan_bundles(s, cfg)
+
+
+def listed(path, entries):
+    """path가 적은 파일이거나 적은 묶음에 드는가. 묶음은 그 폴더 바로 아래의 파일만 연다"""
+    folder, _, name = path.rpartition("/")
+    return path in entries or any("*" in e and e.rpartition("/")[0] == folder
+                                  and name.lower().endswith(e.rpartition("*")[2].lower()) for e in entries)
+
+
+def pathspecs(entries):
+    return [f":(glob){e}" if "*" in e else e for e in entries]
+
+
 def plan_globs(s, cfg=None):
-    """files_section에 *로 묶어 적은 코드 경로. 편집과 커밋은 파일 이름으로만 열려 이 경로로는 열리지 않는다"""
-    return sorted({t for t in GLOB_TOKEN.findall(files_text(s, cfg)) if "*" in t and is_code(t, cfg)})
+    """files_section에 묶어 적었지만 편집과 커밋이 열리지 않는 코드 경로: bundle이 아닌 * 경로와 폴더만 적은 칸"""
+    text = files_text(s, cfg)
+    folders = {x.strip() for x in text.splitlines() if x.strip().endswith("/") and GLOB_TOKEN.fullmatch(x.strip())}
+    globs = {t for t in GLOB_TOKEN.findall(text) if "*" in t and not is_bundle(t, cfg)}
+    return sorted(t for t in globs | folders if is_code(t, cfg))
 
 
 # 코드 속 숫자

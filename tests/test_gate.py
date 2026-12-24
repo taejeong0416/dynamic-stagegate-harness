@@ -418,7 +418,7 @@ class FlowTest(Repo):
         self.gate("start", "--kind", "chore", "--title", "t")
         self.fill_chore("P001")
         self.edit("plans/P001.md", ("| src/a.py | 새 파일 |", "| src/a.py | 새 파일 |\n| `src/img/*` | 지움 |\n| docs/* | 문서 |"))
-        self.assertIn("*로 묶어 적은 경로가 있다: src/img/*. ", self.gate("next", "P001").stdout)
+        self.assertIn("묶어 적은 경로가 있다: src/img/*. ", self.gate("next", "P001").stdout)
 
     def test_commit_msg는_하네스_커밋을_따로_두게_한다(self):
         self.write(".gate/GATE.md", "x\n")
@@ -699,6 +699,28 @@ class FlowTest(Repo):
         r = self.gate("next", "P001")
         self.assertEqual(r.returncode, 1)
         self.assertIn("`git grep -q zzz -- src/a.py`가 통과해야 하는데", r.stdout)
+
+    def test_바이너리_파일은_폴더와_확장자로_묶어_적을_수_있다(self):
+        self.gate("start", "--kind", "chore", "--title", "t")
+        rows = lambda *cells: "| 파일 | 바꿀 내용 |\n|---|---|" + "".join(f"\n| {c} | x |" for c in cells)
+        self.edit("plans/P001.md", (rows(), rows("src/snd/*.mp3")))
+        for path, ok in (("src/snd/a.mp3", True), ("src/snd/B.MP3", True), ("src/snd/a.py", False),
+                         ("src/snd/sub/a.mp3", False), ("src/a.mp3", False)):
+            self.assertEqual(self.guard("Write", file_path=str(self.root / path)) is None, ok, path)
+        for i in range(7):  # chore 상한 5개는 묶음을 하나로 센다
+            self.write(f"src/snd/{i}.mp3", "x\n")
+        self.git("add", "src")
+        r = self.git("commit", "-qm", "feat: 소리")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.write("src/snd/x.py", "x = 1\n")
+        self.git("add", "src")
+        self.assertIn("src/snd/x.py: 코드를 고치는 상태인 계획의", self.git("commit", "-qm", "feat: x").stderr)
+        self.git("rm", "-qf", "src/snd/x.py")
+        for bad in ("src/snd/", "src/snd/*.py", "src/*/a.mp3", "src/snd/*"):
+            self.edit("plans/P001.md", ("| src/snd/*.mp3 |", f"| {bad} |"))
+            self.assertIn(f"묶어 적은 경로가 있다: {bad}. ", self.gate("next", "P001").stdout)
+            self.edit("plans/P001.md", (f"| {bad} |", "| src/snd/*.mp3 |"))
+        self.assertIn("P001 t: RECORD", self.gate("next", "P001").stdout)
 
 
 class RecordTest(Repo):
